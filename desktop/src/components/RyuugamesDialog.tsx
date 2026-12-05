@@ -1,0 +1,168 @@
+import { useId, useRef, useState } from "react";
+import { normalizeError, ryuugamesAdd, ryuugamesAnalyze } from "../api/client";
+import type { DupRow, GameDetail, RyuugamesPreview } from "../api/types";
+import { useDialog } from "../hooks/useDialog";
+import { RequestSequencer } from "../lib/requestSequencer";
+
+interface Props {
+  readOnly: boolean;
+  onClose: () => void;
+  onAdded: (game: GameDetail) => void;
+}
+
+function Dups({ rows }: { rows: DupRow[] }) {
+  return (
+    <ul>
+      {rows.map((r) => (
+        <li key={r.id}>
+          id {r.id}: {r.titulo} | {r.codigo} | {r.estado}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
+  const uid = useId();
+  const { ref, onKeyDown } = useDialog(onClose, "input");
+  const [url, setUrl] = useState("");
+  const [preview, setPreview] = useState<RyuugamesPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const seq = useRef(new RequestSequencer());
+
+  const reset = (v: string) => {
+    seq.current.invalidate(); // a response for the previous URL must not show up
+    setUrl(v);
+    setPreview(null);
+    setConfirmed(false);
+    setError(null);
+    setBusy(false);
+  };
+
+  const analyze = () => {
+    if (busy || !url.trim()) return;
+    const t = seq.current.next();
+    setPreview(null);
+    setConfirmed(false);
+    setError(null);
+    setBusy(true);
+    ryuugamesAnalyze(url).then(
+      (p) => {
+        if (!seq.current.isLatest(t)) return;
+        setPreview(p);
+        setBusy(false);
+      },
+      (e) => {
+        if (!seq.current.isLatest(t)) return;
+        setError(normalizeError(e).message);
+        setBusy(false);
+      },
+    );
+  };
+
+  const add = () => {
+    if (!preview || busy) return;
+    const t = seq.current.next();
+    setBusy(true);
+    setError(null);
+    ryuugamesAdd(preview.token, confirmed).then(
+      onAdded, // aunque se editara la URL mientras tanto: la fila ya se agregó y hay que refrescar
+      (e) => {
+        if (!seq.current.isLatest(t)) return;
+        setError(normalizeError(e).message);
+        setBusy(false);
+      },
+    );
+  };
+
+  const exists = !!preview && preview.porCodigo.length > 0;
+  const similar = !!preview && !exists && preview.porTitulo.length > 0;
+  const canAdd = !!preview && !busy && !readOnly && !exists && (!similar || confirmed);
+
+  return (
+    <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} className="dialog" role="dialog" aria-modal="true" aria-labelledby={`${uid}-t`} tabIndex={-1} onKeyDown={onKeyDown}>
+        <h2 id={`${uid}-t`}>Importar desde Ryuugames (URL)</h2>
+        {readOnly && (
+          <p className="note" role="status">
+            Modo solo lectura: puedes analizar una URL, pero no agregar el juego.
+          </p>
+        )}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            analyze();
+          }}
+        >
+          <label htmlFor={`${uid}-u`}>URL de la publicación</label>
+          <div className="dialog-actions">
+            <input
+              id={`${uid}-u`}
+              type="url"
+              style={{ flex: 1 }}
+              placeholder="https://www.ryuugames.com/…"
+              value={url}
+              onChange={(e) => reset(e.target.value)}
+            />
+            <button type="submit" disabled={busy || !url.trim()}>
+              Analizar
+            </button>
+          </div>
+        </form>
+        <p className="note">Al analizar, la app consulta ryuugames.com una vez. No se agrega nada hasta que lo confirmes.</p>
+        {busy && (
+          <p className="empty" role="status">
+            Consultando la publicación…
+          </p>
+        )}
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
+        {preview && (
+          <div className="suggest-body">
+            <div className="cover-box">
+              {preview.coverDataUrl ? <img src={preview.coverDataUrl} alt={`Portada de ${preview.titulo}`} /> : null}
+            </div>
+            <div className="suggest-info">
+              <h3 className="suggest-game-title">{preview.titulo}</h3>
+              <p className="cell-muted">
+                Identificador ({preview.fuente}): {preview.identificador}. Se guardará con el código {preview.codigo}.
+              </p>
+              {preview.avisoImagen && <p className="note">{preview.avisoImagen}</p>}
+              <p className="description scroll">{preview.descripcion}</p>
+            </div>
+          </div>
+        )}
+        {exists && preview && (
+          <div className="error-text" role="alert">
+            <strong>Este juego ya existe en tu biblioteca</strong>
+            <Dups rows={preview.porCodigo} />
+          </div>
+        )}
+        {similar && preview && (
+          <div className="warn" role="alert">
+            <strong>Hay juegos con el mismo título</strong>
+            <Dups rows={preview.porTitulo} />
+            <label className="check">
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> Confirmo que es un juego distinto
+            </label>
+          </div>
+        )}
+        <div className="dialog-actions">
+          <button type="button" onClick={onClose}>
+            Cerrar
+          </button>
+          {preview && !exists && (
+            <button type="button" className="primary" disabled={!canAdd} onClick={add}>
+              Agregar a la biblioteca
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

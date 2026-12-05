@@ -342,3 +342,25 @@ export interface Dashboard {
   topTags: CountItem[];
   elapsedMs: number;
 }
+
+// ADR-023 — importar desde Ryuugames
+export interface DupRow {
+  id: number;
+  titulo: string;
+  codigo: string;
+  estado: string;
+}
+export interface RyuugamesPreview {
+  /** Identifies the analysis kept by the backend; the cover never travels back. */
+  token: number;
+  url: string;
+  titulo: string;
+  descripcion: string;
+  codigo: string;
+  fuente: "RJ" | "Steam";
+  identificador: string;
+  coverDataUrl: string | null;
+  avisoImagen: string | null;
+  porCodigo: DupRow[];
+  porTitulo: DupRow[];
+}

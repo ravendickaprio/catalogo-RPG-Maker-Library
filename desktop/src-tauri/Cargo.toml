@@ -1,6 +1,6 @@
 [package]
 name = "rpg-library"
-version = "0.9.0"
+version = "0.10.0"
 description = "RPG Maker Library — catálogo local de juegos RPG Maker"
 edition = "2021"
 rust-version = "1.80"
@@ -42,6 +42,9 @@ webp = { version = "0.3", default-features = false }
 regex = "1"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
+ureq = "3"
+url = "2"
+markup5ever = "0.39"
 
 # Almacén seguro del sistema para las contraseñas por página (ADR-019). Sin un backend
 # nativo activado, keyring 3 cae en silencio a un almacén en memoria: por eso cada

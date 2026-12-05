@@ -383,5 +383,210 @@ class Flujo(Base):
         self.assertIn("Total de registros: 9", txt_path.read_text(encoding="utf-8"))
 
 
+class OpenerSlug(Opener):
+    """Responde a ?slug=…; el resto (imágenes) como el Opener base."""
+
+    def __init__(self, posts, **kw):
+        super().__init__(**kw)
+        self.posts = posts
+
+    def __call__(self, req, timeout=None):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(req.full_url).query)
+        if "slug" in q:
+            self.urls.append(req.full_url)
+            return io.BytesIO(json.dumps(self.posts.get(q["slug"][0], [])).encode())
+        return super().__call__(req, timeout)
+
+
+NUEVO = post(50, "juego-nuevo-rj01000050", "[ENG] Juego Nuevo (V1.0) (RJ01000050)", "Una historia.",
+             img="https://img.example/nuevo.jpg")
+URL_NUEVO = "https://www.ryuugames.com/juego-nuevo-rj01000050/"
+
+
+def opener_nuevo(**kw):
+    kw.setdefault("imagenes", {"https://img.example/nuevo.jpg": png()})
+    return OpenerSlug({"juego-nuevo-rj01000050": [NUEVO]}, **kw)
+
+
+class Importacion(Base):
+    def test_slug_de_url(self):
+        self.assertEqual(rg.slug_de_url("https://www.ryuugames.com/x-rj01234567/"), "x-rj01234567")
+        self.assertEqual(rg.slug_de_url("http://ryuugames.com/x/"), "x")
+        for mala in ("https://evilryuugames.com/x/", "https://ryuugames.com.evil.com/x/",
+                     "https://ryuugames.com@evil.com/x/", "https://evil.com\@www.ryuugames.com/x/", "https://evil.com@ryuugames.com.evil.com/x/",
+                     "ftp://www.ryuugames.com/x/", "https://www.ryuugames.com/", "https://www.ryuugames.com",
+                     "https://www.ryuugames.com/category/x/", "https://www.ryuugames.com/x%2Fy/", "https://www.ryuugames.com/%63ategory/x/", "https://www.ryuugames.com/tag/x/", ""):
+            with self.assertRaises(ValueError, msg=mala):
+                rg.slug_de_url(mala)
+
+    def test_codigo_rj(self):
+        self.assertEqual(rg.identificar_juego({"slug": "a-rj01234567", "title": {"rendered": "A"}}), ("RJ01234567", "RJ"))
+        self.assertEqual(rg.identificar_juego({"slug": "a", "title": {"rendered": "A (RJ01234567)"}}), ("RJ01234567", "RJ"))
+        self.assertEqual(rg.identificar_juego({"slug": "a-rj395613", "title": {"rendered": "A (RJ395613)"}}), ("RJ395613", "RJ"))
+        for p in ({"slug": "a-rj01234567", "title": {"rendered": "A (RJ01234568)"}},
+                  {"slug": "a", "title": {"rendered": "A"}},
+                  {"slug": "a-rj123", "title": {"rendered": "A (RJ123)"}},
+                  {"slug": "a", "title": {"rendered": "A"}, "content": {"rendered": "RJ01234567"}}):
+            with self.assertRaises(ValueError):
+                rg.identificar_juego(p)
+        self.assertEqual(rg.codigo_ry("RJ01234567"), "RY-RJ01234567")
+
+    def test_identificar_steam(self):
+        def p(contenido, slug="eng-kameko", titulo="[ENG] Kameko (V26.11.30) Uncensored"):
+            return {"slug": slug, "title": {"rendered": titulo}, "content": {"rendered": contenido}}
+        tienda = '<a href="https://store.steampowered.com/app/4135050/">Steam</a>'
+        estatica = '<img src="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/4135050/x.jpg">'
+        self.assertEqual(rg.identificar_juego(p(estatica + tienda + tienda)), ("4135050", "Steam"))
+        self.assertEqual(rg.codigo_ry("4135050"), "RY-4135050")
+        self.assertEqual(rg.identificar_juego(p(tienda, slug="a-rj01234567")), ("RJ01234567", "RJ"))  # RJ gana
+        with self.assertRaisesRegex(ValueError, "varios enlaces de Steam"):
+            rg.identificar_juego(p(tienda + "http://store.steampowered.com/app/99/"))
+        with self.assertRaisesRegex(ValueError, "identificar"):
+            rg.identificar_juego(p(estatica))
+
+    def test_steam_id_largo_y_norm_codigo(self):
+        largo = {"slug": "a", "title": {"rendered": "A"}, "content": {"rendered": "https://store.steampowered.com/app/12345678901/"}}
+        with self.assertRaises(ValueError):
+            rg.identificar_juego(largo)
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE juegos SET codigo='RY-RJ01000003	' WHERE id=3")
+        con.execute("UPDATE juegos SET codigo='RY-RJ01000002 ' WHERE id=2")
+        con.commit()
+        con.close()
+        self.assertEqual([r["id"] for r in self.duplicados("RJ01000003", "x")[0]], [3])
+        self.assertEqual([r["id"] for r in self.duplicados("RJ01000002", "x")[0]], [2])
+
+    def test_duplicados_steam(self):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO juegos (titulo, codigo) VALUES ('S1', 'RY-4135050'), ('S2', '4135050')")
+        con.commit()
+        con.close()
+        self.assertEqual(len(self.duplicados("4135050", "x")[0]), 2)
+
+    def test_agregar_steam(self):
+        d = dict(self.nuevo(), codigo="RY-4135050", id_juego="4135050", fuente="Steam")
+        id_ = rg.agregar_juego(self.db, d)
+        self.assertEqual(self.filas()[id_][7], "RY-4135050")
+
+    def duplicados(self, rj, titulo):
+        con = rg.conectar_ro(self.db)
+        try:
+            return rg.buscar_duplicados(con, rj, titulo)
+        finally:
+            con.close()
+
+    def test_duplicados(self):
+        self.assertEqual([r["id"] for r in self.duplicados("RJ01000001", "x")[0]], [1])  # «RY-RJ01000001»
+        self.assertEqual([r["id"] for r in self.duplicados("RJ01000009", "x")[0]], [9])  # «rj01000009» sin RY-
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE juegos SET codigo=' ry_RJ 01000003 ' WHERE id=3")
+        con.commit()
+        con.close()
+        self.assertEqual([r["id"] for r in self.duplicados("RJ01000003", "x")[0]], [3])
+        self.assertEqual(self.duplicados("RJ01999999", "x"), ([], []))
+        por_codigo, por_titulo = self.duplicados("RJ01999999", "[ENG] Mi Título, bueno! (V1.0)")
+        self.assertEqual((por_codigo, [r["id"] for r in por_titulo]), ([], [2]))
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE juegos SET titulo='abc' WHERE id=2")
+        con.commit()
+        con.close()
+        self.assertEqual(self.duplicados("RJ01999999", "ABC"), ([], []))  # título corto: se ignora
+
+    def test_analizar_duplicado_por_codigo_no_descarga_imagen(self):
+        op = OpenerSlug({"j-rj01000001": [post(1, "j-rj01000001", "J (RJ01000001)", "Desc.", img="https://img.example/uno.jpg")]})
+        r = rg.analizar_url(self.db, "https://www.ryuugames.com/j-rj01000001/", cliente(op))
+        self.assertEqual([x["id"] for x in r["por_codigo"]], [1])
+        self.assertEqual(len(op.urls), 1)  # solo la API, ninguna imagen
+        self.assertIsNone(r["imagen_webp"])
+
+    def test_analizar_nuevo_y_errores(self):
+        antes = self.sha()
+        op = opener_nuevo()
+        r = rg.analizar_url(self.db, URL_NUEVO, cliente(op))
+        self.assertEqual((r["titulo"], r["codigo"], r["descripcion"]), ("Juego Nuevo", "RY-RJ01000050", "Una historia."))
+        self.assertEqual(r["imagen_webp"][:4], b"RIFF")
+        self.assertEqual(self.sha(), antes)
+        with self.assertRaisesRegex(ValueError, "inexistente"):
+            rg.analizar_url(self.db, "https://www.ryuugames.com/no-existe/", cliente(opener_nuevo()))
+        with self.assertRaisesRegex(ValueError, "imagen"):
+            rg.analizar_url(self.db, URL_NUEVO, cliente(opener_nuevo(imagenes={"https://img.example/nuevo.jpg": b"basura"})))
+        sin = dict(NUEVO, _embedded=None)
+        sin["content"] = {"rendered": NUEVO["content"]["rendered"]}
+        r = rg.analizar_url(self.db, URL_NUEVO, cliente(OpenerSlug({"juego-nuevo-rj01000050": [sin]})))
+        self.assertIsNone(r["imagen_webp"])
+        self.assertIn("sin imagen", r["aviso_imagen"])
+
+    def nuevo(self):
+        return rg.analizar_url(self.db, URL_NUEVO, cliente(opener_nuevo()))
+
+    def hash_filas(self):
+        con = sqlite3.connect(self.db)
+        try:
+            return hashlib.sha256(repr(con.execute("SELECT * FROM juegos ORDER BY id").fetchall()).encode()).hexdigest()
+        finally:
+            con.close()
+
+    def test_agregar(self):
+        d = self.nuevo()
+        antes, h = self.filas(), self.hash_filas()
+        id_ = rg.agregar_juego(self.db, d)
+        despues = self.filas()
+        self.assertEqual(len(despues), len(antes) + 1)
+        _, titulo, desc, estado, idioma, img, ruta, codigo, pagina, tipo, punt = despues[id_]
+        self.assertEqual((titulo, desc, estado, idioma, ruta, codigo, pagina, tipo, punt),
+                         ("Juego Nuevo", "Una historia.", "Sin empezar", "Español", "", "RY-RJ01000050", "ryuugames", "RPG", 0))
+        self.assertEqual(img[:4], b"RIFF")
+        self.assertEqual({i: despues[i] for i in antes}, antes)
+        self.assertNotEqual(self.hash_filas(), h)
+
+    def test_agregar_con_backup(self):
+        id_ = rg.agregar_juego(self.db, self.nuevo(), backup=True)
+        self.assertEqual(len(list((self.db.parent / "backups").iterdir())), 1)
+        self.assertIn(id_, self.filas())
+
+    def test_duplicado_entre_analisis_y_agregar(self):
+        d = self.nuevo()
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO juegos (titulo, codigo) VALUES ('Otro', 'ry-rj01000050')")
+        con.commit()
+        con.close()
+        antes = self.filas()
+        with self.assertRaises(rg.Duplicado) as cm:
+            rg.agregar_juego(self.db, d)
+        self.assertEqual(len(cm.exception.por_codigo), 1)
+        self.assertEqual(self.filas(), antes)
+
+    def test_duplicado_por_titulo_requiere_confirmar(self):
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE juegos SET titulo='Juego nuevo' WHERE id=2")
+        con.commit()
+        con.close()
+        d = self.nuevo()
+        self.assertEqual([r["id"] for r in d["por_titulo"]], [2])
+        n = len(self.filas())
+        with self.assertRaises(rg.Duplicado):
+            rg.agregar_juego(self.db, d)
+        self.assertEqual(len(self.filas()), n)
+        rg.agregar_juego(self.db, d, confirmar_titulo=True)
+        self.assertEqual(len(self.filas()), n + 1)
+
+    def test_error_sql_revierte(self):
+        d = self.nuevo()
+        con = sqlite3.connect(self.db)
+        con.execute("CREATE TRIGGER t BEFORE INSERT ON juegos BEGIN SELECT RAISE(ABORT, 'x'); END")
+        con.commit()
+        con.close()
+        antes = self.filas()
+        with self.assertRaises(sqlite3.Error):
+            rg.agregar_juego(self.db, d)
+        self.assertEqual(self.filas(), antes)
+
+    def test_guardas(self):
+        d = self.nuevo()
+        for malo in (dict(d, codigo="RJ01000050"), dict(d, descripcion=""), dict(d, por_codigo=[{"id": 1}])):
+            with self.assertRaises(ValueError):
+                rg.agregar_juego(self.db, malo)
+
+
 if __name__ == "__main__":
     unittest.main()
