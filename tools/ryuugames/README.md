@@ -29,6 +29,14 @@ Las sesiones se pueden reanudar: al volver a abrir la misma DB solo se buscan lo
 - No se modifican `codigo`, `estado`, `idioma`, `ruta`, `pagina`, `tipo`, `puntuacion` ni las etiquetas. Si un registro recibió una descripción después de la búsqueda (desde la app o el editor), se omite.
 - Si el sitio responde 403/429/503 o con un desafío anti-bot, el proceso **se detiene**. No se intenta eludir.
 
+## Importar un juego desde una URL
+**Importar desde URL…** (se activa al elegir una DB) agrega **un** juego nuevo a partir de la URL de su publicación (`ryuugames.com/<slug>/`). Ver ADR-022.
+- Se consulta la API REST por *slug*, no el HTML. Solo se aceptan URLs http(s) del dominio `ryuugames.com`; no se aceptan categorías, etiquetas ni páginas.
+- El código RJ (6 u 8 dígitos) se toma **solo del slug y del título**, nunca del contenido. Si hay varios distintos o ninguno, no se importa. Se guarda como `RY-RJ…`.
+- **Duplicados:** si el código ya existe (con o sin `RY-`, sin distinguir mayúsculas ni `-`, `_`, espacios) no se agrega y no se descarga la portada. Si hay un título igual (normalizado, de 4 o más caracteres), se pide confirmar que es otro juego. La comprobación se repite dentro de la transacción.
+- Debe tener bloque `DESCRIPTION` y, si tiene portada, esta debe ser válida (WebP 300×300 q65, en memoria). Sin portada se agrega sin imagen, con aviso.
+- Se inserta una sola fila con `pagina='ryuugames'` y `tipo='RPG'`; el resto de columnas toma el valor por defecto de la tabla (`estado='Sin empezar'`, `idioma='Español'`…). Es un único `INSERT` en una transacción que se revierte ante cualquier error, y no se escriben archivos salvo el backup: como la app de escritorio, se hace un backup automático antes de la primera alta de cada DB abierta.
+
 ## Archivos generados
 Junto a la DB:
 - `backups/<db>.bak-<fecha>-ryuugames`: copia hecha con la API de backup de SQLite y verificada con `integrity_check`. No sobrescribe backups anteriores.

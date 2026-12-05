@@ -572,3 +572,148 @@ def configurar_log(db_path):
     log.addHandler(h)
     log.setLevel(logging.INFO)
     return h.baseFilename
+
+
+# ---------------------------------------------------------------- importación individual (ADR-022)
+class Duplicado(Exception):
+    def __init__(self, por_codigo, por_titulo):
+        super().__init__("el juego ya existe" if por_codigo else "posible duplicado por título")
+        self.por_codigo, self.por_titulo = por_codigo, por_titulo
+
+
+_NO_POST = {"category", "tag", "page", "author", "wp-json", "wp-content", "wp-admin"}
+# misma regla que la app: minúsculas, sin espacios, «-» ni «_»
+_NORM_CODIGO = "replace(replace(replace(lower(trim(codigo)),' ',''),'-',''),'_','')"
+
+
+def slug_de_url(url):
+    try:
+        if "\\" in (url or ""):  # los navegadores lo tratan como «/»: otro host del que se validó
+            raise ValueError
+        u = urllib.parse.urlparse((url or "").strip())
+        host = u.hostname or ""
+        _ = u.port  # valida el puerto
+    except ValueError:
+        raise ValueError("la URL no es válida") from None
+    if u.scheme not in ("http", "https") or not (host == "ryuugames.com" or host.endswith(".ryuugames.com")):
+        raise ValueError("la URL debe ser http(s) de ryuugames.com")
+    partes = [urllib.parse.unquote(p).lower() for p in u.path.split("/") if p]
+    if not partes or partes[0] in _NO_POST or not re.fullmatch(r"[a-z0-9-]+", partes[-1]):
+        raise ValueError("la URL no es la de una publicación de Ryuugames")
+    return partes[-1]
+
+
+def url_post(slug):
+    q = urllib.parse.urlencode({
+        "slug": slug, "_embed": "wp:featuredmedia",
+        "_fields": "id,link,slug,title,content,featured_media,_links,_embedded"})
+    return f"{BASE}/wp-json/wp/v2/posts?{q}"
+
+
+def codigo_rj(post):
+    # el contenido no cuenta: es «dudosa» según las reglas del módulo
+    textos = [post.get("slug") or "", html.unescape((post.get("title") or {}).get("rendered", ""))]
+    codigos = {m.upper() for t in textos
+               for m in re.findall(r"(?<![a-z0-9])(rj(?:\d{8}|\d{6}))(?![a-z0-9])", t, re.I)}
+    if len(codigos) > 1:
+        raise ValueError(f"varios códigos RJ ({', '.join(sorted(codigos))}): revisa la publicación")
+    if not codigos:
+        extra = (" (el contenido menciona códigos, pero no se usan)"
+                 if re.search(r"rj\d{6}", (post.get("content") or {}).get("rendered", ""), re.I) else "")
+        raise ValueError("no fue posible identificar el código del juego" + extra)
+    return codigos.pop()
+
+
+def codigo_ry(rj):
+    return "RY-" + rj
+
+
+def _norm_titulo(t):
+    return re.sub(r"\W", "", limpiar_titulo(t).lower())
+
+
+def buscar_duplicados(con, rj, titulo):
+    """(por_codigo, por_titulo) como listas de dicts. No lee `imagen`."""
+    campos = ("id", "titulo", "codigo", "estado")
+    fila = lambda r: dict(zip(campos, r))
+    rj = rj.lower()
+    por_codigo = [fila(r) for r in con.execute(
+        f"SELECT id, titulo, codigo, estado FROM juegos WHERE {_NORM_CODIGO} IN (?, ?)", ("ry" + rj, rj))]
+    ids = {r["id"] for r in por_codigo}
+    nt = _norm_titulo(titulo)
+    # shortcut: solo coincidencia exacta normalizada; títulos de menos de 4 caracteres (genéricos) se ignoran
+    por_titulo = [fila(r) for r in con.execute("SELECT id, titulo, codigo, estado FROM juegos")
+                  if len(nt) >= 4 and r[0] not in ids and _norm_titulo(r[1] or "") == nt]
+    return por_codigo, por_titulo
+
+
+def analizar_url(db_path, url, cliente):
+    """Descarga y valida la publicación; no escribe nada (ni en disco ni en la DB)."""
+    slug = slug_de_url(url)
+    posts = json.loads(cliente.get(url_post(slug), max_bytes=8 * 1024 * 1024))
+    if not isinstance(posts, list) or not posts:
+        raise ValueError("publicación inexistente")
+    post = posts[0]
+    if not isinstance(post, dict) or post.get("slug") != slug:
+        raise ValueError("la API devolvió otra publicación")
+    titulo = limpiar_titulo((post.get("title") or {}).get("rendered", ""))
+    if not titulo:
+        raise ValueError("la publicación no tiene un título utilizable")
+    descripcion = extraer_descripcion((post.get("content") or {}).get("rendered", ""))
+    if not descripcion:
+        raise ValueError("sin bloque DESCRIPTION")
+    rj = codigo_rj(post)
+    con = conectar_ro(db_path)
+    try:
+        por_codigo, por_titulo = buscar_duplicados(con, rj, titulo)
+    finally:
+        con.close()
+    r = {"url": url, "slug": slug, "titulo": titulo, "descripcion": descripcion, "rj": rj,
+         "codigo": codigo_ry(rj), "imagen_url": "", "imagen_webp": None, "aviso_imagen": "",
+         "por_codigo": por_codigo, "por_titulo": por_titulo}
+    if por_codigo:
+        return r
+    r["imagen_url"] = url_imagen(post)
+    if not r["imagen_url"]:
+        r["aviso_imagen"] = "la publicación no tiene portada; se agregará sin imagen"
+        return r
+    try:
+        r["imagen_webp"] = a_webp(cliente.get(r["imagen_url"]))
+    except ErrorHttp as e:
+        raise ValueError(f"imagen: {e}") from e
+    except (Bloqueado, Cancelado):
+        raise
+    except Exception as e:
+        raise ValueError(f"imagen: no es una imagen válida ({e})") from e
+    return r
+
+
+def agregar_juego(db_path, datos, confirmar_titulo=False, backup=False):
+    """Inserta un juego nuevo y devuelve su id. Solo un INSERT: el resto de columnas usa el DEFAULT."""
+    if not (datos.get("titulo") and datos.get("descripcion")
+            and str(datos.get("codigo", "")).startswith("RY-RJ") and not datos.get("por_codigo")):
+        raise ValueError("datos incompletos o duplicado por código")
+    con = sqlite3.connect(db_path, isolation_level=None, timeout=5)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+    except BaseException:
+        con.close()
+        raise
+    try:
+        if backup:
+            log.info("backup previo a la alta: %s", crear_backup(db_path))
+        # se vuelve a comprobar bajo bloqueo: la app pudo agregarlo desde el análisis
+        por_codigo, por_titulo = buscar_duplicados(con, datos["codigo"][3:], datos["titulo"])
+        if por_codigo or (por_titulo and not confirmar_titulo):
+            raise Duplicado(por_codigo, por_titulo)
+        id_ = con.execute(
+            "INSERT INTO juegos (titulo, descripcion, imagen, codigo, pagina, tipo) VALUES (?,?,?,?, 'ryuugames', 'RPG')",
+            (datos["titulo"], datos["descripcion"], datos.get("imagen_webp"), datos["codigo"])).lastrowid
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.close()
+    log.info("importado id %s %s (%s)", id_, datos["codigo"], datos["titulo"])
+    return id_

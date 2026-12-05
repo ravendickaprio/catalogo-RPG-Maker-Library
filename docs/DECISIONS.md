@@ -216,3 +216,14 @@ Formato: contexto → decisión → consecuencias. Fecha de referencia: 2026-11-
 - **Escritura:** backup con la API de backup de SQLite + `integrity_check`, una transacción, y `WHERE` que vuelve a exigir la descripción vacía (protege frente a ediciones hechas mientras tanto en la app o el editor legacy). Los triggers existentes mantienen FTS. No cambia el esquema.
 - **Backup bajo bloqueo:** primero `BEGIN IMMEDIATE` (espera máxima de 5 s), y después el backup con una segunda conexión de solo lectura. Nadie puede escribir entre la copia y los cambios. Además, `Connection.backup()` no puede quedarse reintentando sin límite si otra app escribe: se detectó en las pruebas.
 - **Ubicación:** `tools/ryuugames/`, sin dependencia de `desktop/`.
+
+## ADR-022 — Importar un juego nuevo desde una URL de Ryuugames
+**Contexto.** Además de rellenar metadatos (ADR-021), se quiere agregar a la biblioteca un juego que aún no existe, a partir de la URL de su publicación.
+**Decisión.**
+- **Fuente:** API REST por `?slug=` (el HTML puede estar tras Cloudflare y no se raspa). La URL se valida con `urllib.parse`: http(s), `hostname` igual a `ryuugames.com` o subdominio, último segmento `[a-z0-9-]+` y primer segmento fuera de `category`, `tag`, `page`, `author`, `wp-*`. La API debe devolver una entrada con ese mismo slug.
+- **Código:** solo `RJ` + 6 u 8 dígitos tomados del slug y del título. El contenido no sirve (es «dudosa» en ADR-021). Si hay varios distintos o ninguno, se bloquea; nunca se inventa. Se guarda como `RY-RJ…`.
+- **Duplicados:** por código normalizado igual que la app (minúsculas, sin espacios, `-` ni `_`), contra `ry-rj…` y `rj…` desnudo: bloquea. Por título normalizado exacto (≥ 4 caracteres): advierte y exige confirmación. Se repite bajo `BEGIN IMMEDIATE` antes del `INSERT`. Atajo aceptado: sin coincidencia aproximada.
+- **Valores:** `titulo` limpio (ADR-021), `descripcion` (≤ 400), `imagen` BLOB WebP como el legacy, `codigo`, `pagina='ryuugames'`, `tipo='RPG'`; `estado`, `idioma`, `ruta` y `puntuacion` conservan el DEFAULT del esquema. Los triggers existentes mantienen el índice de búsqueda.
+- **Imagen:** si existe y falla, se bloquea la importación (no se agrega a medias). La portada solo se descarga si no hay duplicado por código. Se convierte en memoria: no se escriben archivos.
+- **Backup:** automático antes de la primera alta de cada sesión (DB abierta), como la app de escritorio, con `crear_backup` bajo `BEGIN IMMEDIATE`. Las altas siguientes no lo repiten: cada una es una fila nueva, aditiva y transaccional.
+- **GUI:** diálogo `ImportarURL` en `recuperar_ryuugames.py`, con hilo y cola como el resto. Sin cambios en el esquema ni en `desktop/`.

@@ -2,6 +2,7 @@
 
 Uso:  py -3.14 tools/ryuugames/recuperar_ryuugames.py
 """
+import io
 import queue
 import threading
 import tkinter as tk
@@ -16,12 +17,173 @@ COLUMNAS = [("sel", "Aplicar", 60), ("codigo", "Código", 120), ("codigo_busqued
             ("extraccion", "Extracción", 120), ("motivo", "Motivo", 240)]
 
 
+class ImportarURL(tk.Toplevel):
+    """Importa un juego nuevo desde la URL de una publicación (ADR-022)."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app, self.db = app, app.db
+        self.title("Importar desde URL")
+        self.geometry("640x560")
+        self.transient(app)
+        self.cancel, self.cola = threading.Event(), queue.Queue()
+        self.datos, self.ocupado, self._foto, self._after = None, False, None, None
+        self.url = tk.StringVar()
+        self.url.trace_add("write", lambda *_: self._invalidar())
+        self.confirmo = tk.BooleanVar()
+        f = ttk.Frame(self, padding=8)
+        f.pack(fill="both", expand=True)
+        fila = ttk.Frame(f)
+        fila.pack(fill="x")
+        e = ttk.Entry(fila, textvariable=self.url)
+        e.pack(side="left", fill="x", expand=True)
+        e.focus()
+        e.bind("<Return>", lambda _: self.analizar())
+        self.btn_analizar = ttk.Button(fila, text="Analizar", command=self.analizar)
+        self.btn_analizar.pack(side="left", padx=4)
+        self.btn_cancelar = ttk.Button(fila, text="Cancelar", command=self.cancel.set, state="disabled")
+        self.btn_cancelar.pack(side="left")
+        self.barra = ttk.Progressbar(f, mode="indeterminate")
+        self.barra.pack(fill="x", pady=6)
+        self.lbl = ttk.Label(f, justify="left", wraplength=600)
+        self.lbl.pack(fill="x")
+        medio = ttk.Frame(f)
+        medio.pack(fill="both", expand=True, pady=6)
+        self.img = ttk.Label(medio)
+        self.img.pack(side="left", anchor="n", padx=4)
+        self.txt = tk.Text(medio, wrap="word", state="disabled")
+        self.txt.pack(side="left", fill="both", expand=True)
+        self.lbl_dup = ttk.Label(f, justify="left", wraplength=600)
+        self.lbl_dup.pack(fill="x")
+        self.chk = ttk.Checkbutton(f, text="Confirmo que es un juego distinto", variable=self.confirmo,
+                                   command=self._botones)
+        self.btn_agregar = ttk.Button(f, text="Agregar a la biblioteca", command=self.agregar, state="disabled")
+        self.btn_agregar.pack(anchor="e", pady=4)
+        self.protocol("WM_DELETE_WINDOW", self._cerrar)
+
+    def _invalidar(self):
+        self.datos, self._foto = None, None
+        self.confirmo.set(False)
+        self.chk.pack_forget()
+        for w in (self.lbl, self.lbl_dup):
+            w.config(text="")
+        self.img.config(image="")
+        self._texto("")
+        self._botones()
+
+    def _texto(self, t):
+        self.txt.config(state="normal")
+        self.txt.delete("1.0", "end")
+        self.txt.insert("1.0", t)
+        self.txt.config(state="disabled")
+
+    def _botones(self):
+        d = self.datos
+        ok = (d and not self.ocupado and not d["por_codigo"]
+              and (not d["por_titulo"] or self.confirmo.get()))
+        self.btn_agregar.config(state="normal" if ok else "disabled")
+        self.btn_analizar.config(state="disabled" if self.ocupado else "normal")
+        self.btn_cancelar.config(state="normal" if self.ocupado and d is None else "disabled")
+
+    def _trabajar(self, fn, destino):
+        self.ocupado = True
+        self.cancel.clear()
+        self.barra.start(12)
+        self._botones()
+
+        def hilo():
+            try:
+                self.cola.put((destino, fn()))
+            except Exception as e:
+                (rg.log.info if isinstance(e, (rg.Duplicado, rg.Cancelado, rg.Bloqueado, ValueError)) else rg.log.exception)("importación: %s", e)
+                self.cola.put(("error", e))
+        threading.Thread(target=hilo, daemon=True).start()
+        self._after = self.after(100, self._sondear)
+
+    def analizar(self):
+        if self.ocupado:
+            return
+        self._invalidar()
+        cli, db, url = rg.Cliente(intervalo=1.0, cancel=self.cancel), self.db, self.url.get()
+        self._trabajar(lambda: rg.analizar_url(db, url, cli), "analizado")
+
+    def agregar(self):
+        d, conf, db = self.datos, self.confirmo.get(), self.db
+        # un backup automático antes de la primera alta de cada DB abierta, como la app de escritorio
+        self._backup = self.app.backup_import != db
+        bk = self._backup
+        self._trabajar(lambda: rg.agregar_juego(db, d, conf, backup=bk), "agregado")
+
+    def _sondear(self):
+        try:
+            tipo, v = self.cola.get_nowait()
+        except queue.Empty:
+            self._after = self.after(100, self._sondear)
+            return
+        self.ocupado = False
+        self.barra.stop()
+        if tipo == "analizado":
+            if v["url"] != self.url.get():
+                self.lbl.config(text="La URL cambió durante el análisis; vuelve a analizar.")
+            else:
+                self._mostrar(v)
+        elif tipo == "agregado":
+            if self._backup:
+                self.app.backup_import = self.db
+            messagebox.showinfo("Importar", f"Juego agregado con id {v}." + (
+                "\nSe hizo un backup automático de la DB (carpeta backups)." if self._backup else ""), parent=self)
+            self.app._recargar()
+            self.url.set("")  # también invalida el análisis
+        elif isinstance(v, rg.Duplicado):
+            self._duplicados(v.por_codigo, v.por_titulo)
+            if self.datos:
+                self.datos["por_codigo"], self.datos["por_titulo"] = v.por_codigo, v.por_titulo
+            messagebox.showwarning("Importar", f"{v}. No se agregó nada.", parent=self)
+        elif isinstance(v, (rg.Bloqueado, rg.Cancelado, ValueError)):
+            self.lbl.config(text=f"No se pudo completar: {v or 'cancelado'}")  # la DB no se tocó
+        else:
+            messagebox.showerror("Error", f"{v}\n\nLa transacción se revirtió: la DB no se ha modificado.", parent=self)
+        self._botones()
+
+    def _duplicados(self, por_codigo, por_titulo):
+        filas = lambda rs: "".join(f"\n  id {r['id']}: {r['titulo']} | {r['codigo']} | {r['estado']}" for r in rs)
+        if por_codigo:
+            self.lbl_dup.config(text="Este juego ya existe en tu biblioteca:" + filas(por_codigo))
+            self.chk.pack_forget()
+        elif por_titulo:
+            self.lbl_dup.config(text="Posible duplicado por título:" + filas(por_titulo))
+            self.chk.pack(anchor="w", before=self.btn_agregar)
+
+    def _mostrar(self, d):
+        self.datos = d
+        self.lbl.config(text=f"Título: {d['titulo']}\nCódigo RJ: {d['rj']}   Se guardará como: {d['codigo']}"
+                             + (f"\n{d['aviso_imagen']}" if d["aviso_imagen"] else ""))
+        self._texto(d["descripcion"])
+        if d["imagen_webp"]:
+            try:
+                from PIL import Image, ImageTk
+                im = Image.open(io.BytesIO(d["imagen_webp"]))
+                self._foto = ImageTk.PhotoImage(im)
+                self.img.config(image=self._foto)
+            except Exception:
+                pass
+        self._duplicados(d["por_codigo"], d["por_titulo"])
+
+    def _cerrar(self):
+        if self.ocupado and self.datos is not None:  # agregando: no interrumpir la transacción
+            return
+        self.cancel.set()
+        if self._after:
+            self.after_cancel(self._after)
+        self.destroy()
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Recuperar metadatos desde Ryuugames")
         self.geometry("1300x760")
-        self.db = None
+        self.db = self.backup_import = None
         self.total, self.regs, self.sesion = 0, [], {}
         self.marcados, self.reemplazar = set(), set()
         self.cancel = threading.Event()
@@ -36,6 +198,9 @@ class App(tk.Tk):
         top = ttk.Frame(self, padding=8)
         top.pack(fill="x")
         ttk.Button(top, text="Seleccionar DB…", command=self.elegir_db).pack(side="left")
+        self.btn_importar = ttk.Button(top, text="Importar desde URL…", state="disabled",
+                                       command=lambda: ImportarURL(self))
+        self.btn_importar.pack(side="left", padx=8)
         self.lbl_db = ttk.Label(top, text="Ninguna base de datos seleccionada")
         self.lbl_db.pack(side="left", padx=8)
 
@@ -107,12 +272,13 @@ class App(tk.Tk):
         except Exception as e:
             messagebox.showerror("Base de datos", f"No se pudo leer la base de datos:\n{e}")
             return
-        self.db = ruta
+        self.db, self.backup_import = ruta, None
         self.lbl_db.config(text=ruta)
         self.marcados.clear()
         self.reemplazar.clear()
         self._refrescar()
         self.btn_buscar.config(state="normal")
+        self.btn_importar.config(state="normal")
 
     def _recargar(self):
         self.total, self.regs = rg.leer_candidatos(self.db)
@@ -202,6 +368,7 @@ class App(tk.Tk):
     def _ocupado(self, si):
         self.trabajando = si
         self.btn_buscar.config(state="disabled" if si else "normal")
+        self.btn_importar.config(state="disabled" if si or not self.db else "normal")
         self.btn_cancelar.config(state="normal" if si else "disabled")
         self.btn_aplicar.config(state="disabled" if si or not self.marcados else "normal")
 
