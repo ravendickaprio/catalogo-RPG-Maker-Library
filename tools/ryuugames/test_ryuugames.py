@@ -415,21 +415,58 @@ class Importacion(Base):
         for mala in ("https://evilryuugames.com/x/", "https://ryuugames.com.evil.com/x/",
                      "https://ryuugames.com@evil.com/x/", "https://evil.com\@www.ryuugames.com/x/", "https://evil.com@ryuugames.com.evil.com/x/",
                      "ftp://www.ryuugames.com/x/", "https://www.ryuugames.com/", "https://www.ryuugames.com",
-                     "https://www.ryuugames.com/category/x/", "https://www.ryuugames.com/tag/x/", ""):
+                     "https://www.ryuugames.com/category/x/", "https://www.ryuugames.com/x%2Fy/", "https://www.ryuugames.com/%63ategory/x/", "https://www.ryuugames.com/tag/x/", ""):
             with self.assertRaises(ValueError, msg=mala):
                 rg.slug_de_url(mala)
 
     def test_codigo_rj(self):
-        self.assertEqual(rg.codigo_rj({"slug": "a-rj01234567", "title": {"rendered": "A"}}), "RJ01234567")
-        self.assertEqual(rg.codigo_rj({"slug": "a", "title": {"rendered": "A (RJ01234567)"}}), "RJ01234567")
-        self.assertEqual(rg.codigo_rj({"slug": "a-rj395613", "title": {"rendered": "A (RJ395613)"}}), "RJ395613")
+        self.assertEqual(rg.identificar_juego({"slug": "a-rj01234567", "title": {"rendered": "A"}}), ("RJ01234567", "RJ"))
+        self.assertEqual(rg.identificar_juego({"slug": "a", "title": {"rendered": "A (RJ01234567)"}}), ("RJ01234567", "RJ"))
+        self.assertEqual(rg.identificar_juego({"slug": "a-rj395613", "title": {"rendered": "A (RJ395613)"}}), ("RJ395613", "RJ"))
         for p in ({"slug": "a-rj01234567", "title": {"rendered": "A (RJ01234568)"}},
                   {"slug": "a", "title": {"rendered": "A"}},
                   {"slug": "a-rj123", "title": {"rendered": "A (RJ123)"}},
                   {"slug": "a", "title": {"rendered": "A"}, "content": {"rendered": "RJ01234567"}}):
             with self.assertRaises(ValueError):
-                rg.codigo_rj(p)
+                rg.identificar_juego(p)
         self.assertEqual(rg.codigo_ry("RJ01234567"), "RY-RJ01234567")
+
+    def test_identificar_steam(self):
+        def p(contenido, slug="eng-kameko", titulo="[ENG] Kameko (V26.11.30) Uncensored"):
+            return {"slug": slug, "title": {"rendered": titulo}, "content": {"rendered": contenido}}
+        tienda = '<a href="https://store.steampowered.com/app/4135050/">Steam</a>'
+        estatica = '<img src="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/4135050/x.jpg">'
+        self.assertEqual(rg.identificar_juego(p(estatica + tienda + tienda)), ("4135050", "Steam"))
+        self.assertEqual(rg.codigo_ry("4135050"), "RY-4135050")
+        self.assertEqual(rg.identificar_juego(p(tienda, slug="a-rj01234567")), ("RJ01234567", "RJ"))  # RJ gana
+        with self.assertRaisesRegex(ValueError, "varios enlaces de Steam"):
+            rg.identificar_juego(p(tienda + "http://store.steampowered.com/app/99/"))
+        with self.assertRaisesRegex(ValueError, "identificar"):
+            rg.identificar_juego(p(estatica))
+
+    def test_steam_id_largo_y_norm_codigo(self):
+        largo = {"slug": "a", "title": {"rendered": "A"}, "content": {"rendered": "https://store.steampowered.com/app/12345678901/"}}
+        with self.assertRaises(ValueError):
+            rg.identificar_juego(largo)
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE juegos SET codigo='RY-RJ01000003	' WHERE id=3")
+        con.execute("UPDATE juegos SET codigo='RY-RJ01000002 ' WHERE id=2")
+        con.commit()
+        con.close()
+        self.assertEqual([r["id"] for r in self.duplicados("RJ01000003", "x")[0]], [3])
+        self.assertEqual([r["id"] for r in self.duplicados("RJ01000002", "x")[0]], [2])
+
+    def test_duplicados_steam(self):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO juegos (titulo, codigo) VALUES ('S1', 'RY-4135050'), ('S2', '4135050')")
+        con.commit()
+        con.close()
+        self.assertEqual(len(self.duplicados("4135050", "x")[0]), 2)
+
+    def test_agregar_steam(self):
+        d = dict(self.nuevo(), codigo="RY-4135050", id_juego="4135050", fuente="Steam")
+        id_ = rg.agregar_juego(self.db, d)
+        self.assertEqual(self.filas()[id_][7], "RY-4135050")
 
     def duplicados(self, rj, titulo):
         con = rg.conectar_ro(self.db)

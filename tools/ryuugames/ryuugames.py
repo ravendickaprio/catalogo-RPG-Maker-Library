@@ -582,8 +582,10 @@ class Duplicado(Exception):
 
 
 _NO_POST = {"category", "tag", "page", "author", "wp-json", "wp-content", "wp-admin"}
-# misma regla que la app: minúsculas, sin espacios, «-» ni «_»
-_NORM_CODIGO = "replace(replace(replace(lower(trim(codigo)),' ',''),'-',''),'_','')"
+# misma regla que write.rs `norm_expr`: minúsculas y sin espacio, tab, LF, CR, VT, FF, «-», «_» ni NBSP
+_NORM_CODIGO = "lower(coalesce(codigo,''))"
+for _c in (32, 9, 10, 13, 11, 12, 45, 95, 160):
+    _NORM_CODIGO = f"replace({_NORM_CODIGO},char({_c}),'')"
 
 
 def slug_de_url(url):
@@ -597,7 +599,9 @@ def slug_de_url(url):
         raise ValueError("la URL no es válida") from None
     if u.scheme not in ("http", "https") or not (host == "ryuugames.com" or host.endswith(".ryuugames.com")):
         raise ValueError("la URL debe ser http(s) de ryuugames.com")
-    partes = [urllib.parse.unquote(p).lower() for p in u.path.split("/") if p]
+    if "%" in u.path:  # igual que la app: un slug real nunca lo lleva
+        raise ValueError("la URL no es válida")
+    partes = [p.lower() for p in u.path.split("/") if p]
     if not partes or partes[0] in _NO_POST or not re.fullmatch(r"[a-z0-9-]+", partes[-1]):
         raise ValueError("la URL no es la de una publicación de Ryuugames")
     return partes[-1]
@@ -610,33 +614,41 @@ def url_post(slug):
     return f"{BASE}/wp-json/wp/v2/posts?{q}"
 
 
-def codigo_rj(post):
-    # el contenido no cuenta: es «dudosa» según las reglas del módulo
+def identificar_juego(post):
+    """(identificador, fuente): RJ del slug/título; solo si no hay, el id de Steam enlazado."""
+    # el contenido no cuenta para el RJ: es «dudosa» según las reglas del módulo
     textos = [post.get("slug") or "", html.unescape((post.get("title") or {}).get("rendered", ""))]
     codigos = {m.upper() for t in textos
                for m in re.findall(r"(?<![a-z0-9])(rj(?:\d{8}|\d{6}))(?![a-z0-9])", t, re.I)}
     if len(codigos) > 1:
         raise ValueError(f"varios códigos RJ ({', '.join(sorted(codigos))}): revisa la publicación")
-    if not codigos:
-        extra = (" (el contenido menciona códigos, pero no se usan)"
-                 if re.search(r"rj\d{6}", (post.get("content") or {}).get("rendered", ""), re.I) else "")
-        raise ValueError("no fue posible identificar el código del juego" + extra)
-    return codigos.pop()
+    if codigos:
+        return codigos.pop(), "RJ"
+    contenido = (post.get("content") or {}).get("rendered", "")
+    # solo enlaces a la tienda: las imágenes de steamstatic también llevan /apps/<id>/
+    steam = set(re.findall(r"https?://store\.steampowered\.com/app/(\d{1,10})(?!\d)", contenido))
+    if len(steam) > 1:
+        raise ValueError(f"varios enlaces de Steam ({', '.join(sorted(steam))}): revisa la publicación")
+    if steam:
+        return steam.pop(), "Steam"
+    extra = (" (el contenido menciona códigos, pero no se usan)"
+             if re.search(r"rj\d{6}", contenido, re.I) else "")
+    raise ValueError("no fue posible identificar el código del juego" + extra)
 
 
-def codigo_ry(rj):
-    return "RY-" + rj
+def codigo_ry(id_juego):
+    return "RY-" + id_juego
 
 
 def _norm_titulo(t):
     return re.sub(r"\W", "", limpiar_titulo(t).lower())
 
 
-def buscar_duplicados(con, rj, titulo):
+def buscar_duplicados(con, id_juego, titulo):
     """(por_codigo, por_titulo) como listas de dicts. No lee `imagen`."""
     campos = ("id", "titulo", "codigo", "estado")
     fila = lambda r: dict(zip(campos, r))
-    rj = rj.lower()
+    rj = id_juego.lower()
     por_codigo = [fila(r) for r in con.execute(
         f"SELECT id, titulo, codigo, estado FROM juegos WHERE {_NORM_CODIGO} IN (?, ?)", ("ry" + rj, rj))]
     ids = {r["id"] for r in por_codigo}
@@ -662,14 +674,14 @@ def analizar_url(db_path, url, cliente):
     descripcion = extraer_descripcion((post.get("content") or {}).get("rendered", ""))
     if not descripcion:
         raise ValueError("sin bloque DESCRIPTION")
-    rj = codigo_rj(post)
+    id_juego, fuente = identificar_juego(post)
     con = conectar_ro(db_path)
     try:
-        por_codigo, por_titulo = buscar_duplicados(con, rj, titulo)
+        por_codigo, por_titulo = buscar_duplicados(con, id_juego, titulo)
     finally:
         con.close()
-    r = {"url": url, "slug": slug, "titulo": titulo, "descripcion": descripcion, "rj": rj,
-         "codigo": codigo_ry(rj), "imagen_url": "", "imagen_webp": None, "aviso_imagen": "",
+    r = {"url": url, "slug": slug, "titulo": titulo, "descripcion": descripcion,
+         "id_juego": id_juego, "fuente": fuente, "codigo": codigo_ry(id_juego), "imagen_url": "", "imagen_webp": None, "aviso_imagen": "",
          "por_codigo": por_codigo, "por_titulo": por_titulo}
     if por_codigo:
         return r
@@ -691,7 +703,7 @@ def analizar_url(db_path, url, cliente):
 def agregar_juego(db_path, datos, confirmar_titulo=False, backup=False):
     """Inserta un juego nuevo y devuelve su id. Solo un INSERT: el resto de columnas usa el DEFAULT."""
     if not (datos.get("titulo") and datos.get("descripcion")
-            and str(datos.get("codigo", "")).startswith("RY-RJ") and not datos.get("por_codigo")):
+            and re.fullmatch(r"RY-(RJ\d{6}|RJ\d{8}|\d{1,10})", str(datos.get("codigo", ""))) and not datos.get("por_codigo")):
         raise ValueError("datos incompletos o duplicado por código")
     con = sqlite3.connect(db_path, isolation_level=None, timeout=5)
     try:

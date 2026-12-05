@@ -156,7 +156,7 @@ class ImportarURL(tk.Toplevel):
 
     def _mostrar(self, d):
         self.datos = d
-        self.lbl.config(text=f"Título: {d['titulo']}\nCódigo RJ: {d['rj']}   Se guardará como: {d['codigo']}"
+        self.lbl.config(text=f"Título: {d['titulo']}\nIdentificador ({d['fuente']}): {d['id_juego']}   Se guardará como: {d['codigo']}"
                              + (f"\n{d['aviso_imagen']}" if d["aviso_imagen"] else ""))
         self._texto(d["descripcion"])
         if d["imagen_webp"]:

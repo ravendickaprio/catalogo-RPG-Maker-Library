@@ -17,7 +17,8 @@ La **aplicación principal** es la de escritorio en `desktop/` (Rust + Tauri 2, 
 - **Copias de seguridad:** copia automática antes de la primera escritura de cada sesión, y restauración y verificación de integridad.
 - **Exportación** a CSV o JSON.
 - **Interfaz:** tema oscuro moderno (además de Claro, Noche y Sistema), tipografía Fira, uso completo con teclado y paleta de comandos (`Ctrl+K`).
-- **Local:** sin cuenta, nube ni telemetría.
+- **Importar desde Ryuugames:** *Herramientas → Importar desde Ryuugames (URL)* agrega un juego nuevo a partir de la URL de su publicación (título, descripción, portada y código `RY-…`), avisando de duplicados. Es la única función que usa Internet y solo se conecta cuando pulsas «Analizar» (ADR-023).
+- **Local:** sin cuenta, nube ni telemetría; solo la función anterior accede a Internet, y solo bajo demanda.
 
 ## 🚀 Instalación y uso
 

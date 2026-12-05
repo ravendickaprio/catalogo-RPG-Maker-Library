@@ -5,6 +5,7 @@ import CommandPalette from "./components/CommandPalette";
 import ConfirmDialog from "./components/ConfirmDialog";
 import SettingsDialog from "./components/SettingsDialog";
 import ImportDialog from "./components/ImportDialog";
+import RyuugamesDialog from "./components/RyuugamesDialog";
 import MaintenanceDialog from "./components/MaintenanceDialog";
 import DashboardDialog, { type DashboardFilter } from "./components/DashboardDialog";
 import ReviewDialog, { type ReviewCriterion } from "./components/ReviewDialog";
@@ -57,6 +58,7 @@ export default function App() {
   const [creating, setCreating] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [ryuuOpen, setRyuuOpen] = useState(false);
   const [maintOpen, setMaintOpen] = useState(false);
   const [dashOpen, setDashOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -308,6 +310,7 @@ export default function App() {
       { id: "edit", label: "Editar juego seleccionado", run: () => sendCommand("edit") },
       { id: "delete", label: "Eliminar juego seleccionado", run: () => sendCommand("delete") },
       { id: "import", label: "Importar juegos…", run: () => setImportOpen(true) },
+      { id: "ryuugames", label: "Importar desde Ryuugames (URL)", run: () => setRyuuOpen(true) },
       { id: "export", label: "Exportar biblioteca…", run: () => setExportOpen(true) },
       { id: "passwords", label: "Contraseñas por página", run: () => setPasswordsOpen(true) },
       { id: "maintenance", label: "Centro de mantenimiento", run: () => setMaintOpen(true) },
@@ -415,6 +418,7 @@ export default function App() {
         <ToolsMenu
           items={[
             { id: "import", label: "Importar…", title: "Importar juegos desde una carpeta", run: () => setImportOpen(true) },
+            { id: "ryuugames", label: "Importar desde Ryuugames (URL)", title: "Agregar un juego desde la URL de su publicación (consulta ryuugames.com)", run: () => setRyuuOpen(true) },
             { id: "export", label: "Exportar biblioteca…", title: "Guardar los datos en CSV o JSON", run: () => setExportOpen(true) },
             { id: "passwords", label: "Contraseñas por página", title: "Contraseñas de descompresión de cada página", run: () => setPasswordsOpen(true) },
             { id: "maintenance", label: "Mantenimiento", title: "Detectar y corregir problemas de la biblioteca", run: () => setMaintOpen(true) },
@@ -521,6 +525,22 @@ export default function App() {
           onChanged={() => {
             afterWrite();
             setToast("Cambios aplicados");
+          }}
+        />
+      )}
+      {ryuuOpen && (
+        <RyuugamesDialog
+          readOnly={readOnly}
+          onClose={() => setRyuuOpen(false)}
+          onAdded={(g) => {
+            setRyuuOpen(false);
+            afterWrite(g.id);
+            setToast("Juego importado desde Ryuugames");
+            guard(() => {
+              dirtyRef.current = false;
+              setCreating(false);
+              setSelectedId(g.id);
+            });
           }}
         />
       )}

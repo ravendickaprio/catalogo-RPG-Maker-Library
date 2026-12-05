@@ -10,6 +10,7 @@ pub mod models;
 pub mod passwords;
 pub mod protocol;
 pub mod repo;
+pub mod ryuugames;
 pub mod search;
 pub mod settings;
 pub mod write;
@@ -75,7 +76,9 @@ pub fn app_builder<R: tauri::Runtime>(
             commands::get_page_password,
             commands::set_page_password,
             commands::delete_page_password,
-            commands::copy_page_password
+            commands::copy_page_password,
+            commands::ryuugames_analyze,
+            commands::ryuugames_add
         ])
 }
 

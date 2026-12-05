@@ -1,10 +1,12 @@
 use crate::error::AppError;
 use crate::models::*;
 use crate::settings::Settings;
-use crate::{backup, db, images, importer, maintenance, migrate, passwords, repo, write};
+use crate::{
+    backup, db, images, importer, maintenance, migrate, passwords, repo, ryuugames, write,
+};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::State;
 
@@ -181,6 +183,9 @@ pub struct AppState {
     settings_path: Mutex<Option<PathBuf>>,
     /// `app_data_dir` (historial de importaciones). `None` en tests que no lo fijan.
     data_dir: Mutex<Option<PathBuf>>,
+    /// Último análisis de Ryuugames (con la portada) y su token; el frontend solo envía el token.
+    ryuugames: Mutex<Option<(u64, ryuugames::Analysis)>>,
+    ryuugames_token: AtomicU64,
 }
 
 impl AppState {
@@ -190,6 +195,8 @@ impl AppState {
             settings: Mutex::new(Settings::default()),
             settings_path: Mutex::new(None),
             data_dir: Mutex::new(None),
+            ryuugames: Mutex::new(None),
+            ryuugames_token: AtomicU64::new(0),
         }
     }
 
@@ -950,4 +957,52 @@ pub async fn undo_last_batch(
     tauri::async_runtime::spawn_blocking(move || maintenance::undo_last_batch(&ready, &dir))
         .await
         .map_err(|e| AppError::Database(format!("Tarea interrumpida: {e}")))?
+}
+
+/// Única solicitud de red de la app: solo por acción explícita del usuario (ADR-023).
+/// La red va fuera del candado de la DB; este solo se toma para consultar duplicados.
+#[tauri::command]
+pub async fn ryuugames_analyze(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<ryuugames::RyuugamesPreview, AppError> {
+    let ready = state.ready()?;
+    // el token se reserva antes: solo la última solicitud queda guardada (como el RequestSequencer del diálogo)
+    let token = state.ryuugames_token.fetch_add(1, Ordering::SeqCst) + 1;
+    let a = tauri::async_runtime::spawn_blocking(move || {
+        ryuugames::analyze(&url, ryuugames::http_get, |id: &str, t: &str| {
+            ryuugames::find_dups(&*ready.lock_conn()?, id, t)
+        })
+    })
+    .await
+    .map_err(|e| AppError::Database(format!("Tarea interrumpida: {e}")))??;
+    let preview = a.preview(token);
+    if let Ok(mut s) = state.ryuugames.lock() {
+        if state.ryuugames_token.load(Ordering::SeqCst) == token {
+            *s = Some((token, a));
+        }
+    }
+    Ok(preview)
+}
+
+#[tauri::command]
+pub async fn ryuugames_add(
+    state: State<'_, AppState>,
+    token: u64,
+    confirm_title: bool,
+) -> Result<GameDetail, AppError> {
+    let stored = state.ryuugames.lock().ok().and_then(|s| s.clone());
+    let a = match stored {
+        Some((t, a)) if t == token => a,
+        _ => {
+            return Err(AppError::InvalidInput(
+                "El análisis caducó: vuelve a analizar la URL.".into(),
+            ))
+        }
+    };
+    let g = run_write(&state, move |c| ryuugames::insert(c, &a, confirm_title)).await?;
+    if let Ok(mut s) = state.ryuugames.lock() {
+        *s = None;
+    }
+    Ok(g)
 }
