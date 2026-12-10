@@ -1,4 +1,9 @@
+import { useState } from "react";
 import type { LibraryInfo } from "../api/types";
+import { findFavoriteTag } from "../lib/favorites";
+
+/** Lowercase with whitespace collapsed: «  Big  breast » matches "Big Breast Heroine". */
+const norm = (s: string) => s.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 
 interface Props {
   info: LibraryInfo | null;
@@ -41,7 +46,15 @@ function Item({ label, count, active, disabled, onClick }: ItemProps) {
 }
 
 export default function Sidebar({ info, estado, idioma, tag, open, onEstado, onIdioma, onTag, onAll, onClose }: Props) {
+  const [tagQuery, setTagQuery] = useState("");
   if (!open) return null;
+  // the favorite tag is pinned by a UI rule: always first, never filtered out, never repeated
+  const fav = findFavoriteTag(info?.tags);
+  const q = norm(tagQuery);
+  const tags = (info?.tags ?? []).filter((s) => s.value !== fav && norm(s.value).includes(q));
+  const tagItem = (s: { value: string; count: number }) => (
+    <Item key={s.value} label={s.value} count={s.count} active={tag === s.value} onClick={() => toggle(tag, onTag)(s.value)} />
+  );
   const noFilter = !estado && !idioma && !tag;
   // Clicking the active value again clears that filter.
   const toggle = (cur: string, set: (v: string) => void) => (v: string) => set(cur === v ? "" : v);
@@ -88,11 +101,23 @@ export default function Sidebar({ info, estado, idioma, tag, open, onEstado, onI
         {!!info?.tags.length && (
           <section aria-label="Etiquetas">
             <h2 className="side-h">Etiquetas</h2>
-            <ul>
-              {info.tags.map((s) => (
-                <Item key={s.value} label={s.value} count={s.count} active={tag === s.value} onClick={() => toggle(tag, onTag)(s.value)} />
-              ))}
-            </ul>
+            {fav && <ul className="side-pinned">{tagItem(info.tags.find((s) => s.value === fav)!)}</ul>}
+            <input
+              type="search"
+              className="side-search"
+              placeholder="Buscar etiqueta…"
+              aria-label="Buscar etiqueta"
+              value={tagQuery}
+              onChange={(e) => setTagQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && tagQuery) {
+                  e.stopPropagation();
+                  setTagQuery("");
+                }
+              }}
+            />
+            <ul>{tags.map(tagItem)}</ul>
+            {!tags.length && <p className="side-empty">Ninguna etiqueta coincide con «{tagQuery.trim()}».</p>}
           </section>
         )}
       </nav>

@@ -448,3 +448,21 @@ Rama `feature/ryuugames-tags`. Amplía `ryuugames.rs` (ADR-023); no cambia el es
 ### Pendientes
 - No se probó con clics en la ventana real de la app compilada.
 - La importación por URL de la herramienta Python (`ImportarURL`) sigue sin tags y con el idioma por defecto del esquema («Español»).
+
+## Fase 13 — Buscador de etiquetas, idioma/tipo por tags, importación sin código y búsqueda por título (2026-12-10, ADR-026)
+**Implementado:** buscador y `Favorito` fijado en la barra lateral; inferencia de idioma/tipo en la vista previa de la importación por URL; importación sin código con duplicados por título (idéntico bloquea, parecido confirma); portada AVIF no bloquea; estrategia por título en la sincronización de tags de Python (Sonnet; revisada por Opus).
+
+### Evidencias ejecutadas
+| Verificación | Resultado |
+|---|---|
+| Inventario de tags (DB real en solo lectura) | informe en `recuperacion_ryuugames/inventario_tags_20261210.{md,csv}` (no versionado); cifras confirmadas por Haiku con consultas propias |
+| `cargo test --all-targets` / `cargo clippy --all-targets` | verde / 0 avisos |
+| `npx tsc --noEmit` / `npx vitest run` | ok / 163 ok |
+| `cargo test en_vivo_sin_codigo -- --ignored` (red real, DB en memoria) | URL de ejemplo del usuario: 12 tags, idioma «Inglés», código vacío, portada AVIF → sin imagen con aviso |
+| `py -3.14 -m unittest test_ryuugames` | 56 ok |
+| Muestra en vivo por título (10 juegos al azar sin tags, copia de la DB, sin aplicar) | 5 verificadas, 3 dudosas, 2 no encontradas |
+
+### Pendientes
+- No se ejecutó la búsqueda por título sobre los 279 juegos ni se aplicaron tags a la DB real (acción del usuario).
+- No se probó con clics en la ventana real compilada.
+- La herramienta Python `ImportarURL` no infiere idioma/tipo ni importa sin código.

@@ -994,6 +994,7 @@ pub async fn ryuugames_add(
     token: u64,
     confirm_title: bool,
     idioma: String,
+    tipo: String,
 ) -> Result<GameDetail, AppError> {
     let stored = state.ryuugames.lock().ok().and_then(|s| s.clone());
     let a = match stored {
@@ -1005,7 +1006,7 @@ pub async fn ryuugames_add(
         }
     };
     let g = run_write(&state, move |c| {
-        ryuugames::insert(c, &a, confirm_title, &idioma)
+        ryuugames::insert(c, &a, confirm_title, &idioma, &tipo)
     })
     .await?;
     if let Ok(mut s) = state.ryuugames.lock() {

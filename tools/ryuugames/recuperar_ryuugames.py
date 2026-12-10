@@ -281,6 +281,8 @@ class SincronizarTags(tk.Toplevel):
         ttk.Spinbox(opc, from_=1, to=30, increment=0.5, width=5, textvariable=self.intervalo).pack(side="left", padx=4)
         self.reconsultar = tk.BooleanVar(value=False)
         ttk.Checkbutton(opc, text="Volver a consultar no encontrados/dudosos", variable=self.reconsultar).pack(side="left", padx=12)
+        self.por_nombre = tk.BooleanVar(value=False)
+        ttk.Checkbutton(opc, text="Buscar por título los juegos sin tags", variable=self.por_nombre).pack(side="left", padx=12)
         self.btn_analizar = ttk.Button(opc, text="Analizar (no modifica la DB)", command=self.analizar)
         self.btn_analizar.pack(side="left", padx=4)
         self.btn_cancelar = ttk.Button(opc, text="Cancelar", command=self.cancel.set, state="disabled")
@@ -344,9 +346,10 @@ class SincronizarTags(tk.Toplevel):
         except (tk.TclError, ValueError):
             intervalo = 3.0
         cli, db, rec = rg.Cliente(intervalo=intervalo, cancel=self.cancel), self.db, self.reconsultar.get()
+        nombre = self.por_nombre.get()
 
         def trabajo():
-            _, parada = rg.analizar_tags(db, cli, rec, lambda i, n, c: self.cola.put(("prog", i, n, c)))
+            _, parada = rg.analizar_tags(db, cli, rec, lambda i, n, c: self.cola.put(("prog", i, n, c)), nombre)
             _, total, regs, sesion, filas, _ = self._cargar()
             informe = rg.escribir_informe_tags(db, filas, rg.resumen_tags(total, regs, filas))
             return parada, total, regs, sesion, filas, informe

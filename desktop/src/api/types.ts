@@ -357,15 +357,22 @@ export interface RyuugamesPreview {
   titulo: string;
   descripcion: string;
   codigo: string;
-  fuente: "RJ" | "Steam";
+  /** "" si la publicación no tiene RJ ni Steam: el código queda pendiente (vacío). */
+  fuente: "RJ" | "Steam" | "";
   identificador: string;
   coverDataUrl: string | null;
   avisoImagen: string | null;
   porCodigo: DupRow[];
   porTitulo: DupRow[];
+  /** Solo sin código: títulos parecidos (posibles duplicados, se confirma para seguir). */
+  parecidos: DupRow[];
   /** Tags de la publicación; los existentes llevan la grafía de la biblioteca. */
   tagsEncontrados: string[];
   tagsExistentes: string[];
   tagsNuevos: string[];
   avisoTags: string | null;
+  /** ENG → «Inglés», sin ENG → «Japonés»; null si no se pudieron leer los tags. */
+  idiomaInferido: string | null;
+  /** RPGM → «RPG»; null si no hay RPGM. */
+  tipoInferido: string | null;
 }

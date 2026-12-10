@@ -5,6 +5,7 @@ WordPress, validación conservadora, extracción, sesión reanudable, backup y
 aplicación transaccional. La GUI está en recuperar_ryuugames.py.
 """
 import csv
+import difflib
 import html
 import http.client
 import io
@@ -621,19 +622,72 @@ def leer_juegos_tags(db_path):
     return total, regs, locales, globales
 
 
-def procesar_tags(cliente, reg):
-    """Una búsqueda por juego. Nunca toca la DB."""
+def elegible_por_nombre(reg, locales):
+    """Juego de Ryuugames sin ninguna asociación de tags y con un título utilizable para buscar."""
+    t = reg["titulo"]
+    return (reg["id"] not in locales and bool(limpiar_titulo(t))
+            and not es_titulo_provisional(t, reg["codigo"], reg["codigo_busqueda"]) and len(_norm_titulo(t)) >= 4)
+
+
+def validar_nombre(reg, posts):
+    """Como `validar`, pero por título (conservador). Devuelve (estado, post | None, motivo).
+
+    «dudosa» puede traer el post candidato para que el usuario lo revise; nunca se aplica.
+    """
+    if not posts:
+        return "no_encontrado", None, "la búsqueda por título no devolvió resultados"
+    titulo = lambda p: html.unescape((p.get("title") or {}).get("rendered", ""))
+    cb = (reg.get("codigo_busqueda") or "").lower()
+
+    def ident(p):
+        try:
+            return identificar_juego(p)[0].lower()
+        except ValueError:
+            return ""
+    loc = _norm_titulo(reg["titulo"])
+    exactos = [p for p in posts if _norm_titulo(titulo(p)) == loc]
+    if len(exactos) == 1:
+        p = exactos[0]
+        if cb and ident(p) and ident(p) != cb:
+            return "dudosa", p, f"el título coincide, pero la publicación tiene otro código ({ident(p).upper()})"
+        return "verificada", p, "título idéntico"
+    if exactos:
+        eng = [p for p in exactos if re.match(r"\s*\[ENG\]", titulo(p), re.I)]
+        if len(eng) == 1 and not (cb and ident(eng[0]) and ident(eng[0]) != cb):
+            return "verificada", eng[0], f"{len(exactos)} entradas con el mismo título; se eligió la versión [ENG]"
+        return "dudosa", None, f"{len(exactos)} entradas con el mismo título"
+    if cb:
+        por_codigo = [p for p in posts if ident(p) == cb]
+        if len(por_codigo) == 1:
+            return "verificada", por_codigo[0], "coincide por código (el título difiere)"
+        if por_codigo:
+            return "dudosa", None, f"{len(por_codigo)} entradas con el código"
+    esp = lambda x: re.sub(r"\s+", " ", limpiar_titulo(x).lower())
+    mejor = max(posts, key=lambda p: difflib.SequenceMatcher(None, esp(reg["titulo"]), esp(titulo(p))).ratio())
+    ratio = difflib.SequenceMatcher(None, esp(reg["titulo"]), esp(titulo(mejor))).ratio()
+    if ratio >= 0.85:
+        return "dudosa", mejor, f"título parecido ({ratio:.0%}): revisa la publicación"
+    return "no_encontrado", None, f"{len(posts)} resultado(s) sin título coincidente"
+
+
+def procesar_tags(cliente, reg, por_nombre=False):
+    """Una búsqueda por juego (por código o, con `por_nombre`, por título). Nunca toca la DB."""
     r = {"id": reg["id"], "codigo": reg["codigo"], "codigo_busqueda": reg["codigo_busqueda"],
          "titulo": reg["titulo"], "url": "", "tags_web": [], "estado": "", "motivo": ""}
     try:
-        posts = json.loads(cliente.get(url_busqueda(reg["codigo_busqueda"], "wp:term"), max_bytes=8 * 1024 * 1024))
+        if por_nombre:
+            r.update(por_nombre=True, busqueda=limpiar_titulo(reg["titulo"]))
+        posts = json.loads(cliente.get(url_busqueda(r["busqueda"] if por_nombre else reg["codigo_busqueda"], "wp:term"),
+                                       max_bytes=8 * 1024 * 1024))
         if not isinstance(posts, list):
             raise ValueError("la API no devolvió una lista")
-        validacion, post, r["motivo"] = validar(reg["codigo_busqueda"], posts)
-        if not post:
+        validacion, post, r["motivo"] = (validar_nombre(reg, posts) if por_nombre
+                                         else validar(reg["codigo_busqueda"], posts))
+        if post:
+            r["url"] = post.get("link", "")
+        if validacion != "verificada":
             r["estado"] = validacion
             return r
-        r["url"] = post.get("link", "")
         r["tags_web"] = extraer_tags(post)
     except ErrorHttp as e:
         r.update(estado="error_http", motivo=str(e))
@@ -647,31 +701,39 @@ def procesar_tags(cliente, reg):
     return r
 
 
-def analizar_tags(db_path, cliente, reconsultar=False, progreso=None):
+def analizar_tags(db_path, cliente, reconsultar=False, progreso=None, por_nombre=False):
     """Dry run: consulta los juegos pendientes y guarda la sesión tras cada uno. No modifica la DB.
 
     Devuelve (sesion, motivo_parada | None). `reconsultar` repite también no encontrados, dudosos y sin tags.
+    Con `por_nombre` la cola son los juegos sin tags buscados por título (ver `validar_nombre`).
     """
-    _, regs, _, _ = leer_juegos_tags(db_path)
+    _, regs, locales, _ = leer_juegos_tags(db_path)
     sesion = cargar_sesion(db_path, "_tags")
 
     def pendiente(reg):
         prev = sesion.get(str(reg["id"]))
         if not prev or prev.get("codigo") != reg["codigo"] or prev.get("estado") not in FINALES_TAGS:
             return True
+        if por_nombre and not prev.get("por_nombre") and prev["estado"] != "verificada":
+            return True  # un resultado por código fallido no impide la búsqueda por título
+        if por_nombre and prev.get("por_nombre") and prev.get("titulo") != reg["titulo"]:
+            return True
         return reconsultar and prev["estado"] != "verificada"
-    cola = [r for r in regs if r["clase"] == "elegible" and pendiente(r)]
+    if por_nombre:
+        cola = [r for r in regs if elegible_por_nombre(r, locales) and pendiente(r)]
+    else:
+        cola = [r for r in regs if r["clase"] == "elegible" and pendiente(r)]
     for i, reg in enumerate(cola, 1):
         if progreso:
-            progreso(i - 1, len(cola), reg["codigo_busqueda"])
+            progreso(i - 1, len(cola), reg["codigo_busqueda"] or reg["titulo"])
         try:
-            r = procesar_tags(cliente, reg)
+            r = procesar_tags(cliente, reg, por_nombre)
         except Cancelado:
             return sesion, "cancelado por el usuario"
         except Bloqueado as e:
             log.error("detenido por el sitio: %s", e)
             return sesion, f"el sitio bloqueó o limitó las solicitudes ({e}); proceso detenido"
-        log.info("%s → %s %s", reg["codigo_busqueda"], r["estado"], r["motivo"])
+        log.info("%s → %s %s", reg["codigo_busqueda"] or reg["titulo"], r["estado"], r["motivo"])
         sesion[str(reg["id"])] = r
         guardar_sesion(db_path, sesion, "_tags")
     if progreso:
@@ -703,9 +765,10 @@ def filas_tags(regs, sesion, tags_por_juego, globales):
         f = {"id": reg["id"], "codigo": reg["codigo"] or "", "titulo": reg["titulo"], "url": "", "tags_web": [],
              "existentes": [], "nuevos": [], "creados": [], "estado": "", "motivo": "", "seleccionable": False}
         r = sesion.get(str(reg["id"]))
-        if reg["clase"] != "elegible":
+        vigente = bool(r) and r.get("codigo") == reg["codigo"] and (not r.get("por_nombre") or r.get("titulo") == reg["titulo"])
+        if not vigente and reg["clase"] != "elegible":
             f.update(resultado="Excluido", motivo="código inválido" if reg["clase"] == "invalido" else "sin «R» tras quitar RY-")
-        elif not r or r.get("codigo") != reg["codigo"]:
+        elif not vigente:
             f["resultado"] = "Pendiente"
         else:
             f.update(url=r["url"], tags_web=r["tags_web"], estado=r["estado"], motivo=r["motivo"])
@@ -718,6 +781,8 @@ def filas_tags(regs, sesion, tags_por_juego, globales):
                     f["motivo"] = f"{c['recortados']} tags omitidos por el límite de {TAGS_MAX_JUEGO} por juego"
                 f["seleccionable"] = bool(c["nuevos"])
                 f["resultado"] = f"Agregar {len(c['nuevos'])} tags" if c["nuevos"] else "Actualizado"
+            if r.get("por_nombre"):
+                f["motivo"] = "; ".join(x for x in (f["motivo"], "por título") if x)
         filas.append(f)
     return filas
 
@@ -743,8 +808,10 @@ def aplicar_tags(db_path, sesion, ids):
         for id_, nombre in con.execute("SELECT id, nombre FROM tags ORDER BY id"):
             globales.setdefault(clave_tag(nombre), (id_, norm_tag(nombre)))
         for r in elegidos:
-            if not con.execute("SELECT 1 FROM juegos WHERE id=? AND codigo IS ?", (r["id"], r["codigo"])).fetchone():
-                res["omitidos"][r["id"]] = "el registro ya no existe o cambió su código"
+            # por título también debe seguir igual el título buscado
+            if not con.execute("SELECT 1 FROM juegos WHERE id=? AND codigo IS ?" + (" AND titulo IS ?" if r.get("por_nombre") else ""),
+                               (r["id"], r["codigo"]) + ((r["titulo"],) if r.get("por_nombre") else ())).fetchone():
+                res["omitidos"][r["id"]] = "el registro ya no existe o cambió su código" + (" o título" if r.get("por_nombre") else "")
                 continue
             locales = [n for (n,) in con.execute(
                 "SELECT t.nombre FROM juego_tags jt JOIN tags t ON t.id = jt.tag_id WHERE jt.juego_id=?", (r["id"],))]

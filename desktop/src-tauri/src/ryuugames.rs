@@ -288,7 +288,8 @@ pub fn clasificar_tags(
 
 // ---------------------------------------------------------------- identificador
 /// (identificador, fuente): RJ del slug/título; solo si no hay, el id de Steam enlazado.
-pub fn identificar_juego(post: &Value) -> Result<(String, &'static str), AppError> {
+/// `None` si no hay ninguno: el juego se importa con el código pendiente (asignación manual).
+pub fn identificar_juego(post: &Value) -> Result<Option<(String, &'static str)>, AppError> {
     // el contenido no cuenta para el RJ: es «dudosa» según las reglas del módulo
     let textos = [
         post["slug"].as_str().unwrap_or("").to_string(),
@@ -317,7 +318,7 @@ pub fn identificar_juego(post: &Value) -> Result<(String, &'static str), AppErro
         )));
     }
     if let Some(c) = rj.pop() {
-        return Ok((c, "RJ"));
+        return Ok(Some((c, "RJ")));
     }
     let contenido = post["content"]["rendered"].as_str().unwrap_or("");
     // solo enlaces a la tienda: las imágenes de steamstatic también llevan /apps/<id>/
@@ -334,16 +335,19 @@ pub fn identificar_juego(post: &Value) -> Result<(String, &'static str), AppErro
         )));
     }
     if let Some(id) = steam.pop() {
-        return Ok((id, "Steam"));
+        return Ok(Some((id, "Steam")));
     }
-    let extra = if rx!(r"(?i)rj\d{6}").is_match(contenido) {
-        " (el contenido menciona códigos, pero no se usan)"
-    } else {
-        ""
-    };
-    Err(bad(format!(
-        "no fue posible identificar el código del juego{extra}"
-    )))
+    Ok(None)
+}
+
+// ---------------------------------------------------------------- idioma y tipo
+/// (idioma, tipo) para un juego nuevo según sus tags: `ENG` → Inglés, si no Japonés; `RPGM` → RPG.
+/// Se usan los valores que ya tiene la biblioteca («Inglés»/«Japonés», ADR-025), no «English».
+/// Sin tags legibles no se infiere el idioma; sin `RPGM` no se infiere el tipo.
+pub fn inferir(tags: &[String], tags_leidos: bool) -> (Option<&'static str>, Option<&'static str>) {
+    let tiene = |t: &str| tags.iter().any(|x| norm_tag(x).eq_ignore_ascii_case(t));
+    let idioma = tags_leidos.then(|| if tiene("ENG") { "Inglés" } else { "Japonés" });
+    (idioma, tiene("RPGM").then_some("RPG"))
 }
 
 // ---------------------------------------------------------------- duplicados
@@ -356,9 +360,31 @@ pub struct DupRow {
     pub estado: String,
 }
 
-type Dups = (Vec<DupRow>, Vec<DupRow>);
+type Dups = (Vec<DupRow>, Vec<DupRow>, Vec<DupRow>);
 
-/// (por código, por título). No lee `imagen`.
+/// Palabras de un título limpio, para la coincidencia aproximada.
+fn palabras(t: &str) -> Vec<String> {
+    let t = limpiar_titulo(t).to_lowercase();
+    rx!(r"\w+")
+        .find_iter(&t)
+        .map(|m| m.as_str().to_string())
+        .collect()
+}
+
+/// Coincidencia aproximada conservadora: ≥ 3 palabras en ambos y (uno contiene todas las palabras
+/// del otro, o comparten ≥ 70 % de las palabras distintas). Títulos cortos o genéricos no cuentan.
+fn parecido(a: &[String], b: &[String]) -> bool {
+    use std::collections::HashSet;
+    let (a, b): (HashSet<_>, HashSet<_>) = (a.iter().collect(), b.iter().collect());
+    if a.len() < 3 || b.len() < 3 {
+        return false;
+    }
+    let comunes = a.intersection(&b).count();
+    comunes == a.len().min(b.len()) || comunes * 10 >= a.union(&b).count() * 7
+}
+
+/// (por código, por título exacto normalizado, parecidos). Sin código (`id_juego` vacío) no se busca
+/// por código y se calculan los parecidos; con código, `parecidos` queda vacío. No lee `imagen`.
 pub fn find_dups(conn: &Connection, id_juego: &str, titulo: &str) -> Result<Dups, AppError> {
     let row = |r: &rusqlite::Row| -> rusqlite::Result<DupRow> {
         let s = |i| r.get::<_, Option<String>>(i).map(Option::unwrap_or_default);
@@ -370,27 +396,39 @@ pub fn find_dups(conn: &Connection, id_juego: &str, titulo: &str) -> Result<Dups
         })
     };
     let bare = id_juego.to_lowercase();
-    let mut st = conn.prepare(&format!(
-        "SELECT id, titulo, codigo, estado FROM juegos WHERE {} IN (?1, ?2) ORDER BY id",
-        write::norm_expr("codigo")
-    ))?;
-    let por_codigo = st
-        .query_map(params![format!("ry{bare}"), bare], row)?
-        .collect::<Result<Vec<_>, _>>()?;
+    // un código vacío coincidiría con todos los juegos sin código
+    let por_codigo = if bare.is_empty() {
+        vec![]
+    } else {
+        let mut st = conn.prepare(&format!(
+            "SELECT id, titulo, codigo, estado FROM juegos WHERE {} IN (?1, ?2) ORDER BY id",
+            write::norm_expr("codigo")
+        ))?;
+        let v = st
+            .query_map(params![format!("ry{bare}"), bare], row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        v
+    };
     let nt = norm_titulo(titulo);
-    let mut por_titulo = Vec::new();
-    // shortcut: coincidencia exacta normalizada, que SQL no expresa; se recorre sin BLOBs.
+    let pt = palabras(titulo);
+    let (mut por_titulo, mut parecidos) = (Vec::new(), Vec::new());
+    // shortcut: coincidencias normalizadas, que SQL no expresa; se recorre sin BLOBs.
     // Títulos de menos de 4 caracteres (genéricos) se ignoran.
     if nt.chars().count() >= 4 {
         let mut st = conn.prepare("SELECT id, titulo, codigo, estado FROM juegos")?;
         for r in st.query_map([], row)? {
             let r = r?;
-            if !por_codigo.iter().any(|c| c.id == r.id) && norm_titulo(&r.titulo) == nt {
+            if por_codigo.iter().any(|c| c.id == r.id) {
+                continue;
+            }
+            if norm_titulo(&r.titulo) == nt {
                 por_titulo.push(r);
+            } else if bare.is_empty() && parecido(&pt, &palabras(&r.titulo)) {
+                parecidos.push(r);
             }
         }
     }
-    Ok((por_codigo, por_titulo))
+    Ok((por_codigo, por_titulo, parecidos))
 }
 
 // ---------------------------------------------------------------- análisis
@@ -407,6 +445,7 @@ pub struct Analysis {
     pub aviso_imagen: Option<String>,
     pub por_codigo: Vec<DupRow>,
     pub por_titulo: Vec<DupRow>,
+    pub parecidos: Vec<DupRow>,
     pub tags: Vec<String>,
     pub aviso_tags: Option<String>,
     /// Se rellenan con `clasificar_tags` (necesita la DB; `analyze` no la toca para esto).
@@ -428,13 +467,21 @@ pub struct RyuugamesPreview {
     pub aviso_imagen: Option<String>,
     pub por_codigo: Vec<DupRow>,
     pub por_titulo: Vec<DupRow>,
+    pub parecidos: Vec<DupRow>,
     pub tags_encontrados: Vec<String>,
     pub tags_existentes: Vec<String>,
     pub tags_nuevos: Vec<String>,
     pub aviso_tags: Option<String>,
+    pub idioma_inferido: Option<&'static str>,
+    pub tipo_inferido: Option<&'static str>,
 }
 
 impl Analysis {
+    /// Sin código, un título idéntico (normalizado) es el mismo juego: no se agrega.
+    fn duplicado(&self) -> bool {
+        !self.por_codigo.is_empty() || (self.codigo.is_empty() && !self.por_titulo.is_empty())
+    }
+
     pub fn preview(&self, token: u64) -> RyuugamesPreview {
         RyuugamesPreview {
             token,
@@ -453,10 +500,13 @@ impl Analysis {
             aviso_imagen: self.aviso_imagen.clone(),
             por_codigo: self.por_codigo.clone(),
             por_titulo: self.por_titulo.clone(),
+            parecidos: self.parecidos.clone(),
             tags_encontrados: self.tags.clone(),
             tags_existentes: self.tags_existentes.clone(),
             tags_nuevos: self.tags_nuevos.clone(),
             aviso_tags: self.aviso_tags.clone(),
+            idioma_inferido: inferir(&self.tags, self.aviso_tags.is_none()).0,
+            tipo_inferido: inferir(&self.tags, self.aviso_tags.is_none()).1,
         }
     }
 }
@@ -492,8 +542,8 @@ pub fn analyze(
     if descripcion.is_empty() {
         return Err(bad("sin bloque DESCRIPTION"));
     }
-    let (id_juego, fuente) = identificar_juego(post)?;
-    let (por_codigo, por_titulo) = dups(&id_juego, &titulo)?;
+    let (id_juego, fuente) = identificar_juego(post)?.unwrap_or_default();
+    let (por_codigo, por_titulo, parecidos) = dups(&id_juego, &titulo)?;
     // un fallo al leer los tags no bloquea una importación válida
     let (tags, aviso_tags) = match extraer_tags(post) {
         Ok(t) => (t, None),
@@ -503,19 +553,25 @@ pub fn analyze(
         url: raw_url.trim().to_string(),
         titulo,
         descripcion,
-        codigo: format!("RY-{id_juego}"),
+        // sin identificador el código queda vacío (el DEFAULT del esquema) hasta asignarlo a mano
+        codigo: if id_juego.is_empty() {
+            String::new()
+        } else {
+            format!("RY-{id_juego}")
+        },
         id_juego,
         fuente,
         cover: None,
         aviso_imagen: None,
         por_codigo,
         por_titulo,
+        parecidos,
         tags,
         aviso_tags,
         tags_existentes: vec![],
         tags_nuevos: vec![],
     };
-    if !a.por_codigo.is_empty() {
+    if a.duplicado() {
         return Ok(a); // ya existe: no se descarga la portada
     }
     let img = url_imagen(post);
@@ -524,10 +580,15 @@ pub fn analyze(
         return Ok(a);
     }
     let bytes = get(&img, IMG_MAX).map_err(|e| bad(format!("imagen: {e}")))?;
-    a.cover = Some(
-        images::process_cover(&bytes)
-            .map_err(|e| bad(format!("imagen: no es una imagen válida ({e})")))?,
-    );
+    // p. ej. AVIF, que la app no decodifica: el juego se agrega igual y la portada se pone a mano
+    match images::process_cover(&bytes) {
+        Ok(c) => a.cover = Some(c),
+        Err(e) => {
+            a.aviso_imagen = Some(format!(
+                "la portada no se pudo convertir ({e}); se agregará sin imagen"
+            ))
+        }
+    }
     Ok(a)
 }
 
@@ -572,31 +633,46 @@ pub fn insert(
     a: &Analysis,
     confirm_title: bool,
     idioma: &str,
+    tipo: &str,
 ) -> Result<GameDetail, AppError> {
     let idioma = write::check_text("El idioma", idioma, true, 1, 50)?;
+    let tipo = write::check_text("El tipo", tipo, true, 1, 50)?;
     let titulo = write::check_text("El título", &a.titulo, true, 1, 300)?;
     let descripcion = write::check_text("La descripción", &a.descripcion, true, 1, 20_000)?;
-    if !rx!(r"^RY-(RJ\d{6}|RJ\d{8}|\d{1,10})$").is_match(&a.codigo) || !a.por_codigo.is_empty() {
-        return Err(bad("datos incompletos o duplicado por código"));
+    let codigo_ok =
+        a.codigo.is_empty() || rx!(r"^RY-(RJ\d{6}|RJ\d{8}|\d{1,10})$").is_match(&a.codigo);
+    if !codigo_ok || a.codigo.is_empty() != a.id_juego.is_empty() || a.duplicado() {
+        return Err(bad("datos incompletos o duplicado"));
     }
     write::in_tx(conn, || {
         // la app o el editor pudieron agregarlo desde el análisis
-        let (por_codigo, por_titulo) = find_dups(conn, &a.id_juego, &titulo)?;
-        if let Some(d) = por_codigo.first() {
+        let (por_codigo, por_titulo, parecidos) = find_dups(conn, &a.id_juego, &titulo)?;
+        // sin código, el título idéntico cuenta como el mismo juego
+        let mismo = if a.codigo.is_empty() {
+            &por_titulo
+        } else {
+            &por_codigo
+        };
+        if let Some(d) = mismo.first() {
             return Err(AppError::DuplicateCode(format!(
                 "Este juego ya existe en tu biblioteca: id {} «{}» ({}).",
                 d.id, d.titulo, d.codigo
             )));
         }
-        if !por_titulo.is_empty() && !confirm_title {
+        let dudosos = if a.codigo.is_empty() {
+            &parecidos
+        } else {
+            &por_titulo
+        };
+        if !dudosos.is_empty() && !confirm_title {
             return Err(bad(
                 "Posible duplicado por título: confirma que es un juego distinto.",
             ));
         }
         conn.execute(
             "INSERT INTO juegos (titulo, descripcion, imagen, codigo, pagina, tipo, idioma) \
-             VALUES (?, ?, ?, ?, 'ryuugames', 'RPG', ?)",
-            params![titulo, descripcion, a.cover, a.codigo, idioma],
+             VALUES (?, ?, ?, ?, 'ryuugames', ?, ?)",
+            params![titulo, descripcion, a.cover, a.codigo, tipo, idioma],
         )?;
         let id = conn.last_insert_rowid();
         // con la grafía de la biblioteca, save_tags reutiliza el tag existente; si algo falla, se revierte todo
@@ -740,20 +816,25 @@ mod tests {
             )
         };
         assert_eq!(
-            identificar_juego(&p("a-rj01234567", "")).unwrap(),
+            identificar_juego(&p("a-rj01234567", "")).unwrap().unwrap(),
             ("RJ01234567".into(), "RJ")
         );
         assert_eq!(
-            identificar_juego(&p("a-rj395613", "")).unwrap(),
+            identificar_juego(&p("a-rj395613", "")).unwrap().unwrap(),
             ("RJ395613".into(), "RJ")
         );
         assert_eq!(
-            identificar_juego(&p("eng-kameko", &format!("{estatica}{tienda}{tienda}"))).unwrap(),
+            identificar_juego(&p("eng-kameko", &format!("{estatica}{tienda}{tienda}")))
+                .unwrap()
+                .unwrap(),
             ("4135050".into(), "Steam")
         );
         // el RJ tiene prioridad sobre Steam
         assert_eq!(
-            identificar_juego(&p("a-rj01234567", tienda)).unwrap().1,
+            identificar_juego(&p("a-rj01234567", tienda))
+                .unwrap()
+                .unwrap()
+                .1,
             "RJ"
         );
         let dos = format!("{tienda}<a href=\"http://store.steampowered.com/app/99/\">x</a>");
@@ -762,14 +843,14 @@ mod tests {
             .to_string()
             .contains("varios enlaces de Steam"));
         let largo = "<a href=\"https://store.steampowered.com/app/12345678901/\">x</a>";
-        assert!(identificar_juego(&p("eng-kameko", largo)).is_err()); // 11 dígitos: no es un id
-        assert!(identificar_juego(&p("eng-kameko", estatica))
-            .unwrap_err()
-            .to_string()
-            .contains("identificar"));
+        assert_eq!(identificar_juego(&p("eng-kameko", largo)).unwrap(), None); // 11 dígitos: no es un id
+        assert_eq!(identificar_juego(&p("eng-kameko", estatica)).unwrap(), None);
         let dos_rj = post("a-rj01234567", "A (RJ01234568)", "d", "", None);
         assert!(identificar_juego(&dos_rj).is_err());
-        assert!(identificar_juego(&post("a-rj123", "A (RJ123)", "d", "", None)).is_err());
+        assert_eq!(
+            identificar_juego(&post("a-rj123", "A (RJ123)", "d", "", None)).unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -777,7 +858,7 @@ mod tests {
         let c = db("INSERT INTO juegos(titulo,codigo) VALUES ('A','RY-RJ01000001'),('B','rj01000002'),('C','ry_RJ 01000003 '),
                     ('D','RY-4135050'),('E','4135050'),('Mi Título bueno','X')");
         let ids = |id: &str, t: &str| -> (Vec<i64>, Vec<i64>) {
-            let (a, b) = find_dups(&c, id, t).unwrap();
+            let (a, b, _) = find_dups(&c, id, t).unwrap();
             (
                 a.iter().map(|r| r.id).collect(),
                 b.iter().map(|r| r.id).collect(),
@@ -841,7 +922,7 @@ mod tests {
             .query_map([], |r| r.get::<_, String>(1))
             .unwrap()
             .collect();
-        let g = insert(&c, &a, false, "Inglés").unwrap();
+        let g = insert(&c, &a, false, "Inglés", "RPG").unwrap();
         assert_eq!(
             (
                 g.summary.codigo.as_str(),
@@ -865,7 +946,7 @@ mod tests {
         assert_eq!(n as usize, antes.len() + 1);
         // ahora ya existe: segundo intento bajo transacción
         assert!(matches!(
-            insert(&c, &a, true, "Inglés"),
+            insert(&c, &a, true, "Inglés", "RPG"),
             Err(AppError::DuplicateCode(_))
         ));
         let n2: i64 = c
@@ -896,12 +977,12 @@ mod tests {
         assert!(a.aviso_imagen.unwrap().contains("sin imagen"));
         let a = run(&c, url, &p, vec![], &calls).unwrap();
         assert!(matches!(
-            insert(&c, &a, false, "Inglés"),
+            insert(&c, &a, false, "Inglés", "RPG"),
             Err(AppError::InvalidInput(_))
         ));
-        let g = insert(&c, &a, true, "Inglés").unwrap();
+        let g = insert(&c, &a, true, "Inglés", "RPG").unwrap();
         assert!(!g.summary.has_cover);
-        // portada inválida: bloquea
+        // portada que no se puede convertir (p. ej. AVIF): se agrega sin imagen, con aviso
         let con_img = post(
             "juego-nuevo-rj01000050",
             "Juego Nuevo (RJ01000050)",
@@ -909,14 +990,14 @@ mod tests {
             "",
             Some("https://img.example/x.png"),
         );
-        let e = run(&db(""), url, &con_img, b"basura".to_vec(), &calls).unwrap_err();
-        assert!(e.to_string().starts_with("imagen"));
+        let b = run(&db(""), url, &con_img, b"   ftypavif".to_vec(), &calls).unwrap();
+        assert!(b.cover.is_none() && b.aviso_imagen.unwrap().contains("sin imagen"));
         // la API devuelve otra publicación / código inválido
         let otra = post("otro", "Otro (RJ01000050)", "Hola.", "", None);
         assert!(run(&c, url, &otra, vec![], &calls).is_err());
         let mut mal = a.clone();
         mal.codigo = "RJ01000050".into();
-        assert!(insert(&c, &mal, true, "Inglés").is_err());
+        assert!(insert(&c, &mal, true, "Inglés", "RPG").is_err());
     }
 
     fn con_tags(mut p: Value, terms: Value) -> Value {
@@ -1004,7 +1085,7 @@ mod tests {
             )
         );
         let antes = contar(&c);
-        insert(&c, &a, false, "Inglés").unwrap();
+        insert(&c, &a, false, "Inglés", "RPG").unwrap();
         assert_eq!(contar(&c), (antes.0 + 1, antes.1 + 1, antes.2 + 3));
     }
 
@@ -1074,23 +1155,23 @@ mod tests {
             json!([[term("post_tag", "Action"), term("post_tag", "Nuevo")]]),
         );
         let a = analizar_con(&c, &p);
-        let g = insert(&c, &a, false, "Japonés").unwrap();
+        let g = insert(&c, &a, false, "Japonés", "RPG").unwrap();
         assert_eq!(g.summary.idioma, "Japonés");
         assert_eq!(g.tags, ["action", "Nuevo"]);
         // 'Action' reutiliza 'action': solo se crea 'Nuevo'
         assert_eq!(contar(&c), (1, 2, 2));
         // idioma inválido: nada se escribe
         let b = analizar_con(&c, &post("y-rj01000002", "Y", "Hola.", "", None));
-        assert!(insert(&c, &b, false, "  ").is_err());
+        assert!(insert(&c, &b, false, "  ", "RPG").is_err());
         assert_eq!(contar(&c), (1, 2, 2));
         // sin tags e idioma por defecto del diálogo
-        let g = insert(&c, &b, false, "Inglés").unwrap();
+        let g = insert(&c, &b, false, "Inglés", "RPG").unwrap();
         assert_eq!((g.summary.idioma.as_str(), g.tags.len()), ("Inglés", 0));
         assert_eq!(contar(&c), (2, 2, 2));
         // duplicado por código: cero escrituras
         let antes = contar(&c);
         assert!(matches!(
-            insert(&c, &a, true, "Inglés"),
+            insert(&c, &a, true, "Inglés", "RPG"),
             Err(AppError::DuplicateCode(_))
         ));
         assert_eq!(contar(&c), antes);
@@ -1106,8 +1187,122 @@ mod tests {
             json!([[term("post_tag", "Nuevo")]]),
         );
         let a = analizar_con(&c, &p);
-        assert!(insert(&c, &a, false, "Inglés").is_err());
+        assert!(insert(&c, &a, false, "Inglés", "RPG").is_err());
         assert_eq!(contar(&c), (0, 0, 0));
+    }
+
+    #[test]
+    fn inferir_idioma_y_tipo() {
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            inferir(&t(&["Adventure", " eng ", "RPGM"]), true),
+            (Some("Inglés"), Some("RPG"))
+        );
+        assert_eq!(
+            inferir(&t(&["Eng", "rpgm"]), true),
+            (Some("Inglés"), Some("RPG"))
+        );
+        assert_eq!(
+            inferir(&t(&["Adventure", "English"]), true),
+            (Some("Japonés"), None)
+        );
+        assert_eq!(
+            inferir(&t(&["sweet princessENG", "RPG Maker"]), true),
+            (Some("Japonés"), None)
+        );
+        assert_eq!(inferir(&[], true), (Some("Japonés"), None));
+        // tags ilegibles: no se infiere el idioma (la ausencia de ENG no significa nada)
+        assert_eq!(inferir(&[], false), (None, None));
+    }
+
+    /// Publicación real sin RJ ni Steam (ejemplo del requerimiento), con sus tags.
+    fn sin_codigo(titulo: &str) -> Value {
+        con_tags(
+            post("eng-my-beloved-wife-is-pierced", titulo, "Hola.", "", None),
+            json!([
+                [term("category", "English Translated")],
+                [
+                    term("post_tag", "ADV"),
+                    term("post_tag", "ENG"),
+                    term("post_tag", "VN")
+                ]
+            ]),
+        )
+    }
+
+    #[test]
+    fn importar_sin_codigo() {
+        let c = db("INSERT INTO tags(nombre) VALUES ('adv')");
+        let p = sin_codigo("[ENG] My Beloved Wife Is Pierced by Another Man&#8217;s Cock Right Before My Eyes, Moaning in Ecstasy");
+        let a = analizar_con(&c, &p);
+        assert_eq!(
+            (a.codigo.as_str(), a.id_juego.as_str(), a.fuente),
+            ("", "", "")
+        );
+        let pv = a.preview(1);
+        assert_eq!(
+            (pv.idioma_inferido, pv.tipo_inferido),
+            (Some("Inglés"), None)
+        );
+        assert!(pv.por_codigo.is_empty() && pv.por_titulo.is_empty() && pv.parecidos.is_empty());
+        let g = insert(&c, &a, false, "Inglés", "Visual Novel").unwrap();
+        assert_eq!(g.summary.codigo, "");
+        assert_eq!(
+            (g.summary.idioma.as_str(), g.summary.tipo.as_str()),
+            ("Inglés", "Visual Novel")
+        );
+        assert_eq!(g.tags, ["adv", "ENG", "VN"]); // reutiliza «adv»; las categorías no son tags
+        assert_eq!(contar(&c), (1, 3, 3));
+        // reimportar: el título idéntico (normalizado) es el mismo juego → sin cambios
+        let b = analizar_con(&c, &sin_codigo("My beloved wife is pierced by another man’s cock, right before my eyes — moaning in ecstasy (V1.1)"));
+        assert_eq!(b.por_titulo.len(), 1);
+        assert!(b.preview(2).por_titulo[0].codigo.is_empty());
+        assert!(insert(&c, &b, true, "Inglés", "RPG").is_err());
+        assert_eq!(contar(&c), (1, 3, 3));
+        // otro juego sin código no choca con el anterior por tener ambos el código vacío
+        let d = analizar_con(&c, &sin_codigo("Completely Different Game"));
+        assert!(d.por_codigo.is_empty() && d.por_titulo.is_empty());
+    }
+
+    #[test]
+    fn sin_codigo_parecidos_piden_confirmar() {
+        let c = db("INSERT INTO juegos(titulo,codigo) VALUES ('My Beloved Wife Is Pierced','RY-RJ01000001'), ('Wife','RY-1'), ('Beloved Moaning','RY-2')");
+        let a = analizar_con(
+            &c,
+            &sin_codigo("[ENG] My Beloved Wife Is Pierced Right Before My Eyes"),
+        );
+        // contiene todas las palabras del primero; los títulos cortos no cuentan
+        assert_eq!(a.parecidos.iter().map(|r| r.id).collect::<Vec<_>>(), [1]);
+        assert!(insert(&c, &a, false, "Inglés", "RPG")
+            .unwrap_err()
+            .to_string()
+            .contains("confirma"));
+        assert_eq!(contar(&c).0, 3);
+        insert(&c, &a, true, "Inglés", "RPG").unwrap();
+        assert_eq!(contar(&c).0, 4);
+        // con código no se calculan parecidos (se mantiene el comportamiento anterior)
+        let p = post(
+            "x-rj01999999",
+            "My Beloved Wife Is Pierced Right Before",
+            "Hola.",
+            "",
+            None,
+        );
+        assert!(analizar_con(&c, &p).parecidos.is_empty());
+    }
+
+    #[test]
+    fn insertar_con_tipo_valida() {
+        let c = db("");
+        let a = analizar_con(&c, &post("x-rj01000001", "X Juego", "Hola.", "", None));
+        assert!(insert(&c, &a, false, "Inglés", " ").is_err());
+        assert_eq!(
+            insert(&c, &a, false, "Japonés", "RPG")
+                .unwrap()
+                .summary
+                .tipo,
+            "RPG"
+        );
     }
 
     /// Con red real: `cargo test en_vivo -- --ignored --nocapture`.
@@ -1145,8 +1340,29 @@ mod tests {
         println!("{:?} | existentes {ex:?} | nuevos {nu:?}", a.tags);
         assert!(a.tags.len() >= 5 && !a.tags.iter().any(|t| t == "English Translated"));
         assert_eq!(ex, ["adventure"]);
-        let g = insert(&c, &a, false, "Inglés").unwrap();
+        let g = insert(&c, &a, false, "Inglés", "RPG").unwrap();
         assert_eq!(g.summary.idioma, "Inglés");
         assert_eq!(contar(&c), (1, a.tags.len() as i64, a.tags.len() as i64));
+    }
+
+    #[test]
+    #[ignore = "red real"]
+    fn en_vivo_sin_codigo() {
+        let c = db("");
+        let a = analyze(
+            "https://www.ryuugames.com/eng-my-beloved-wife-is-pierced-by-another-mans-cock-right-before-my-eyes-moaning-in-ecstasy/",
+            http_get,
+            |id: &str, t: &str| find_dups(&c, id, t),
+        )
+        .unwrap();
+        let pv = a.preview(1);
+        println!(
+            "{} | {:?} | {:?} {:?}",
+            a.titulo, a.tags, pv.idioma_inferido, pv.tipo_inferido
+        );
+        assert_eq!(a.codigo, "");
+        assert_eq!(pv.idioma_inferido, Some("Inglés"));
+        let g = insert(&c, &a, false, "Inglés", "RPG").unwrap();
+        assert_eq!(g.tags.len(), a.tags.len());
     }
 }

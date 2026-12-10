@@ -730,6 +730,75 @@ class SincronizarTags(Base):
         self.assertIn("Juegos de Ryuugames: 9", txt_p.read_text(encoding="utf-8"))
         self.assertIn("Tags extraídos (total): 2", txt_p.read_text(encoding="utf-8"))
 
+    # ---- estrategia por título (juegos sin tags)
+    def pn(self, titulo, tags=("Magia", "Acción"), slug="x"):
+        p = resp("RJ1", list(tags))[0]
+        p.update(slug=slug, title={"rendered": titulo}, link=f"https://www.ryuugames.com/{slug}/")
+        return p
+
+    def analizar_nombre(self, respuestas, **kw):
+        return self.analizar(respuestas, por_nombre=True, **kw)
+
+    def test_nombre_verificada_aplica_idempotente(self):
+        antes_juegos = self.filas()
+        sesion, op = self.analizar_nombre({"Mi título bueno": [self.pn("[ENG] Mi título bueno (V1.0)")]})
+        buscados = [urllib.parse.parse_qs(urllib.parse.urlparse(u).query)["search"][0] for u in op.urls]
+        # el 1 tiene tags, los provisionales (3-7, 9) no se consultan; el 2 y el 8 sí
+        self.assertEqual(buscados, ["Mi título bueno", "Con descripción"])
+        self.assertEqual((sesion["2"]["estado"], sesion["2"]["por_nombre"], sesion["2"]["busqueda"]),
+                         ("verificada", True, "Mi título bueno"))
+        self.assertEqual(sesion["8"]["estado"], "no_encontrado")
+        _, regs, locales, glob = rg.leer_juegos_tags(self.db)
+        f = {x["id"]: x for x in rg.filas_tags(regs, sesion, locales, glob)}
+        self.assertEqual((f[2]["resultado"], f[2]["seleccionable"]), ("Agregar 2 tags", True))
+        self.assertIn("por título", f[2]["motivo"])
+        self.assertEqual(f[8]["resultado"], "No encontrado")
+        res = rg.aplicar_tags(self.db, sesion, [1, 2, 8])
+        self.assertEqual(res["asociaciones"], 2)
+        self.assertEqual(self.tags_de(2), ["Acción", "Magia"])
+        self.assertEqual(self.tags_de(1), ["t"])
+        self.assertEqual(self.filas(), antes_juegos)  # idioma, tipo, etc. intactos
+        self.assertEqual(rg.aplicar_tags(self.db, sesion, [2])["asociaciones"], 0)
+        # ya con tags: no se vuelve a consultar por título
+        _, op = self.analizar_nombre({}, reconsultar=True)
+        self.assertEqual(len(op.urls), 1)  # solo el 8 (no encontrado)
+
+    def test_nombre_dudosa_no_se_aplica(self):
+        sesion, _ = self.analizar_nombre({"Mi título bueno": [self.pn("Mi título buenos", slug="parecido")]})
+        self.assertEqual(sesion["2"]["estado"], "dudosa")
+        self.assertIn("parecido", sesion["2"]["url"])
+        _, regs, locales, glob = rg.leer_juegos_tags(self.db)
+        f = next(x for x in rg.filas_tags(regs, sesion, locales, glob) if x["id"] == 2)
+        self.assertEqual((f["resultado"], f["seleccionable"]), ("Coincidencia dudosa", False))
+        self.assertEqual(rg.aplicar_tags(self.db, sesion, [2])["asociaciones"], 0)
+        self.assertEqual(self.tags_de(2), [])
+
+    def test_nombre_codigo_en_conflicto_y_eng(self):
+        s, _ = self.analizar_nombre({"Mi título bueno": [self.pn("Mi título bueno (RJ09999999)", slug="otro-rj09999999")]})
+        self.assertEqual(s["2"]["estado"], "dudosa")
+        s, _ = self.analizar_nombre({"Mi título bueno": [self.pn("Mi título bueno", slug="a"),
+                                                          self.pn("Mi título bueno", slug="b")]}, reconsultar=True)
+        self.assertEqual(s["2"]["estado"], "dudosa")
+        s, _ = self.analizar_nombre({"Mi título bueno": [self.pn("Nada que ver")]}, reconsultar=True)
+        self.assertEqual(s["2"]["estado"], "no_encontrado")
+        s, _ = self.analizar_nombre({"Mi título bueno": [self.pn("Mi título bueno", slug="jp"),
+                                                          self.pn("[ENG] Mi título bueno", slug="en")]}, reconsultar=True)
+        self.assertEqual((s["2"]["estado"], s["2"]["url"]), ("verificada", "https://www.ryuugames.com/en/"))
+
+    def test_nombre_coincide_por_codigo(self):
+        self.sql("UPDATE juegos SET codigo='RY-RJ01000002' WHERE id=2")  # identificar_juego solo reconoce RJ y Steam
+        s, _ = self.analizar_nombre({"Mi título bueno": [self.pn("Otro nombre distinto", slug="x-rj01000002")]})
+        self.assertEqual(s["2"]["estado"], "verificada")
+
+    def test_nombre_tras_resultado_por_codigo(self):
+        self.analizar({"RA25000002": resp("RA25000002", [])})  # sin_tags por código
+        sesion, op = self.analizar_nombre({"Mi título bueno": [self.pn("Mi título bueno")]})
+        self.assertTrue(sesion["2"]["por_nombre"])
+        self.assertEqual(sesion["2"]["estado"], "verificada")
+        self.assertEqual(sesion["1"].get("por_nombre"), None)  # el resultado por código del 1 sigue igual
+        _, op = self.analizar_nombre({})
+        self.assertEqual(op.urls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

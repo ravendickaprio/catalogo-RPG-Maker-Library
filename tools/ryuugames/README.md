@@ -50,6 +50,12 @@ Las sesiones se pueden reanudar: al volver a abrir la misma DB solo se buscan lo
 - *Volver a consultar* repite no encontrados, dudosos y sin tags; las verificadas no se vuelven a consultar.
 - Archivos en `recuperacion_ryuugames/`: `<db>_tags_sesion.json` (reanudar) e `informe_tags_<fecha>.csv` / `.txt` (tras analizar y tras aplicar).
 
+### Buscar por título los juegos sin tags
+La casilla **Buscar por título los juegos sin tags** añade una segunda estrategia para los juegos de Ryuugames sin ninguna asociación de tags (también los de código Steam `RY-1092000`, que la búsqueda por código excluye). Una solicitud por juego, con el título limpio (sin `[ENG]`, versión ni códigos); se omiten títulos provisionales, vacíos o de menos de 4 caracteres.
+- **Verificada** solo si el título normalizado es idéntico (una sola entrada, o la única `[ENG]`) y el código de la publicación, si lo tiene, no contradice el del juego; o si no hay título idéntico pero el código RJ/Steam de la publicación coincide con el del juego.
+- **Dudosa** (no seleccionable, se muestra el enlace para revisarla): título idéntico con otro código, varias entradas idénticas sin una única `[ENG]`, o título muy parecido (similitud >= 85 %). Nunca se acepta el primer resultado sin comprobarlo. Lo demás es **no encontrado**.
+- Mismas garantías de siempre: solo suma tags, no toca `idioma`, `tipo` ni otras columnas, y al aplicar se comprueba que código y título sigan igual. Un resultado por código no encontrado/dudoso no impide la búsqueda por título.
+
 ## Archivos generados
 Junto a la DB:
 - `backups/<db>.bak-<fecha>-ryuugames`: copia hecha con la API de backup de SQLite y verificada con `integrity_check`. No sobrescribe backups anteriores.
