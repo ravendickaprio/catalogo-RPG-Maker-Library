@@ -2,6 +2,7 @@
 
 Uso:  py -3.14 tools/ryuugames/recuperar_ryuugames.py
 """
+import importlib.util
 import io
 import queue
 import sqlite3
@@ -9,13 +10,89 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+import tkinter.font as tkfont
 
 import ryuugames as rg
 
-COLUMNAS = [("sel", "Aplicar", 60), ("codigo", "Código", 120), ("codigo_busqueda", "Búsqueda", 100),
+COLUMNAS = [("sel", "Aplicar", 80), ("codigo", "Código", 120), ("codigo_busqueda", "Búsqueda", 100),
             ("titulo_actual", "Título actual", 180), ("titulo_encontrado", "Título encontrado", 220),
             ("titulo", "Reemplazar título", 110), ("validacion", "Validación", 100),
             ("extraccion", "Extracción", 120), ("motivo", "Motivo", 240)]
+
+
+# ---------------------------------------------------------------- estilo visual del catálogo legacy
+def _cargar_legacy():
+    """El módulo del catálogo v04 (paleta, fuentes, config.json). None si no está junto al repo."""
+    ruta = Path(__file__).resolve().parents[2] / "legacy" / "python" / "catalogo_rpgmaker-v04.py"
+    try:
+        spec = importlib.util.spec_from_file_location("catalogo_legacy", ruta)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:  # sin el catálogo la herramienta funciona con el estilo por defecto de Tk
+        return None
+
+
+LEGACY = _cargar_legacy()
+P = LEGACY.TEMAS["Oscuro"] if LEGACY else None
+
+
+def aplicar_estilo(raiz):
+    """Tema «Oscuro» y fuente del catálogo v04 (misma elección que su config.json)."""
+    if not LEGACY:
+        return
+    cfg = LEGACY.cargar_config()
+    nerds = LEGACY.fuentes_nerd(tkfont.families(raiz))
+    if cfg["fuente"] == "Predeterminada del sistema" or not nerds:
+        familia = tkfont.nametofont("TkDefaultFont").actual("family")
+    else:
+        familia = cfg["fuente"] if cfg["fuente"] in nerds else nerds[0]
+    for nombre in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont", "TkCaptionFont", "TkTooltipFont"):
+        try:
+            tkfont.nametofont(nombre).configure(family=familia, size=cfg["tamano"])
+        except tk.TclError:
+            pass
+    p, st = P, ttk.Style(raiz)
+    # mismas reglas que App.aplicar_tema del catálogo v04
+    st.theme_use("clam")
+    st.configure(".", background=p["fondo"], foreground=p["texto"], fieldbackground=p["campo"],
+                 bordercolor=p["borde"], darkcolor=p["borde"], lightcolor=p["borde"], troughcolor=p["superficie"],
+                 focuscolor=p["acento"], selectbackground=p["seleccion"], selectforeground=p["texto"])
+    st.configure("TButton", background=p["superficie"], foreground=p["texto"], bordercolor=p["borde"],
+                 padding=(10, 5), relief="flat")
+    st.map("TButton", background=[("pressed", p["seleccion"]), ("active", p["hover"])],
+           foreground=[("disabled", p["tenue"])], bordercolor=[("focus", p["acento"])])
+    st.configure("TCheckbutton", indicatorbackground=p["campo"], indicatorforeground=p["texto"])
+    st.map("TCheckbutton", background=[("active", p["fondo"])])
+    for nombre in ("TEntry", "TSpinbox"):
+        st.configure(nombre, fieldbackground=p["campo"], foreground=p["texto"], insertcolor=p["texto"],
+                     bordercolor=p["borde"], arrowcolor=p["texto"], background=p["superficie"])
+        st.map(nombre, bordercolor=[("focus", p["acento"])], lightcolor=[("focus", p["acento"])],
+               darkcolor=[("focus", p["acento"])])
+    st.configure("Vertical.TScrollbar", background=p["borde"], troughcolor=p["fondo"],
+                 bordercolor=p["fondo"], arrowcolor=p["texto"])
+    st.map("Vertical.TScrollbar", background=[("active", p["tenue"])])
+    st.configure("Horizontal.TProgressbar", background=p["ok"], troughcolor=p["campo"],
+                 bordercolor=p["borde"], lightcolor=p["ok"], darkcolor=p["ok"])
+    st.configure("Treeview", background=p["campo"], fieldbackground=p["campo"], foreground=p["texto"],
+                 bordercolor=p["borde"], borderwidth=0,
+                 rowheight=tkfont.nametofont("TkDefaultFont").metrics("linespace") + 8)
+    st.map("Treeview", background=[("selected", p["seleccion"])], foreground=[("selected", p["texto"])])
+    st.configure("Treeview.Heading", background=p["superficie"], foreground=p["texto"], relief="flat",
+                 bordercolor=p["borde"])
+    st.map("Treeview.Heading", background=[("active", p["hover"])])
+
+
+def vestir(ventana, *textos):
+    """Fondo, barra de título oscura (Windows) y colores de los tk.Text, que no son ttk."""
+    if not LEGACY:
+        return
+    ventana.configure(bg=P["fondo"])
+    for t in textos:
+        t.configure(bg=P["campo"], fg=P["texto"], insertbackground=P["texto"], relief="flat",
+                    selectbackground=P["seleccion"], selectforeground=P["texto"], highlightthickness=1,
+                    highlightbackground=P["borde"], highlightcolor=P["acento"], padx=6, pady=4)
+    LEGACY.App._barra_titulo(ventana, True)  # solo usa update_idletasks y winfo_id: vale para cualquier ventana
 
 
 class ImportarURL(tk.Toplevel):
@@ -25,7 +102,7 @@ class ImportarURL(tk.Toplevel):
         super().__init__(app)
         self.app, self.db = app, app.db
         self.title("Importar desde URL")
-        self.geometry("640x560")
+        self.geometry("680x640")
         self.transient(app)
         self.cancel, self.cola = threading.Event(), queue.Queue()
         self.datos, self.ocupado, self._foto, self._after = None, False, None, None
@@ -61,6 +138,7 @@ class ImportarURL(tk.Toplevel):
         self.btn_agregar = ttk.Button(f, text="Agregar a la biblioteca", command=self.agregar, state="disabled")
         self.btn_agregar.pack(anchor="e", pady=4)
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
+        vestir(self, self.txt)
 
     def _invalidar(self):
         self.datos, self._foto = None, None
@@ -181,7 +259,7 @@ class ImportarURL(tk.Toplevel):
 
 class SincronizarTags(tk.Toplevel):
     """Agrega a cada juego de Ryuugames los tags de su publicación (solo suma; ver README)."""
-    COLS = [("sel", "Aplicar", 60), ("codigo", "Código", 110), ("titulo", "Título", 180), ("url", "URL", 180),
+    COLS = [("sel", "Aplicar", 80), ("codigo", "Código", 110), ("titulo", "Título", 180), ("url", "URL", 180),
             ("tags_web", "Tags web", 200), ("existentes", "Existentes", 140), ("nuevos", "Nuevos", 160),
             ("estado", "Coincidencia", 100), ("resultado", "Resultado", 130)]
 
@@ -232,6 +310,7 @@ class SincronizarTags(tk.Toplevel):
         self.btn_aplicar = ttk.Button(pie, text="Aplicar seleccionados…", command=self.aplicar, state="disabled")
         self.btn_aplicar.pack(side="right")
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
+        vestir(self)
         self._trabajar(lambda: self._cargar(), "datos")
 
     def _cargar(self):
@@ -397,7 +476,9 @@ class App(tk.Tk):
         self.cola = queue.Queue()
         self.trabajando = self.aplicando = False
         self._foto = None
+        aplicar_estilo(self)
         self._construir()
+        vestir(self, self.txt)
         self.protocol("WM_DELETE_WINDOW", self._cerrar)
 
     # ------------------------------------------------------------ layout
@@ -444,9 +525,9 @@ class App(tk.Tk):
         self.tabla.configure(yscrollcommand=sb.set)
         self.tabla.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
-        self.tabla.tag_configure("verificada", foreground="#0a7d32")
-        self.tabla.tag_configure("dudosa", foreground="#b26a00")
-        self.tabla.tag_configure("aplicado", foreground="#777777")
+        self.tabla.tag_configure("verificada", foreground=P["ok"] if P else "#0a7d32")
+        self.tabla.tag_configure("dudosa", foreground=P["warn"] if P else "#b26a00")
+        self.tabla.tag_configure("aplicado", foreground=P["tenue"] if P else "#777777")
         self.tabla.bind("<<TreeviewSelect>>", self._detalle)
         self.tabla.bind("<Button-1>", self._clic)
         self.tabla.bind("<space>", lambda e: self._alternar(self.tabla.focus(), "sel"))
@@ -677,4 +758,6 @@ if __name__ == "__main__":
         tk.Tk().withdraw()
         messagebox.showerror("Falta Pillow", "Instala Pillow para este Python:\n  python -m pip install -r requirements.txt")
         raise SystemExit(1)
+    if LEGACY:
+        LEGACY.cargar_fuentes_locales()  # antes de crear la ventana, como el catálogo
     App().mainloop()

@@ -2,6 +2,9 @@
 
 Herramienta independiente (Python + Tkinter) que rellena **descripción**, **título** y **portada** de los juegos sin descripción consultando la API REST pública de WordPress de ryuugames.com. No depende de la app de escritorio. Las decisiones de diseño están en `docs/DECISIONS.md` (ADR-021).
 
+## Aspecto
+Usa el tema **Oscuro** y la fuente del catálogo (`legacy/python/catalogo_rpgmaker-v04.py`): la misma paleta, la Nerd Font de la carpeta `fuentes/` o del sistema, la fuente y el tamaño de `config.json`, y la barra de título oscura en Windows. Lo lee directamente del catálogo, así que no hay una copia de la paleta. Si el catálogo no está, la herramienta funciona igual con el estilo por defecto de Tk.
+
 ## Requisitos
 - Python 3.10 o superior, con Tkinter (Windows: incluido; Fedora/Nobara: `sudo dnf install python3-tkinter`).
 - Pillow: `python -m pip install -r tools/ryuugames/requirements.txt`.
