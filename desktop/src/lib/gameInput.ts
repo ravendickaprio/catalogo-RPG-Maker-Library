@@ -45,7 +45,7 @@ export function defaultValues(v: Vocabulary | null): FormValues {
     titulo: "",
     codigo: "",
     estado: estados.includes("Sin empezar") ? "Sin empezar" : (estados[0] ?? "Sin empezar"),
-    idioma: idiomas.includes("Japonés") ? "Japonés" : (idiomas[0] ?? ""),
+    idioma: idiomas.includes("Inglés") ? "Inglés" : (idiomas[0] ?? ""),
     tipo: tipos.includes("RPG") ? "RPG" : "Otro",
     pagina: "",
     puntuacion: 0,

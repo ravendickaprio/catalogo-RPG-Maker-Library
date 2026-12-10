@@ -5,7 +5,7 @@ import App from "../App";
 import GameDetail from "../components/GameDetail";
 import TagEditor from "../components/TagEditor";
 import SettingsDialog from "../components/SettingsDialog";
-import { addTags, toInput, validate, defaultValues } from "../lib/gameInput";
+import { addTags, toInput, validate, defaultValues, valuesFromGame } from "../lib/gameInput";
 import type { GameDetail as Detail, LibraryInfo, SessionInfo, Vocabulary } from "../api/types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -67,6 +67,10 @@ describe("gameInput", () => {
     expect(validate({ ...v, titulo: "ok", tags: Array.from({ length: 51 }, (_, i) => `t${i}`) }).tags).toBeTruthy();
     expect(validate({ ...v, titulo: "ok" })).toEqual({});
     expect(defaultValues(vocab)).toMatchObject({ estado: "Sin empezar", idioma: "Japonés", tipo: "RPG", pagina: "", puntuacion: 0 });
+  });
+  it("defaults the language to Inglés when the vocabulary has it and keeps the stored one when editing", () => {
+    expect(defaultValues({ ...vocab, idiomas: ["Japonés", "Inglés", "Español"] }).idioma).toBe("Inglés");
+    expect(valuesFromGame(game({ idioma: "Japonés" })).idioma).toBe("Japonés");
   });
   it("addTags trims and dedupes case-insensitively", () => {
     expect(addTags(["Fantasía"], " fantasía, nuevo ,, NUEVO")).toEqual(["Fantasía", "nuevo"]);

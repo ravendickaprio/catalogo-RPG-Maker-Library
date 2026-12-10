@@ -363,4 +363,9 @@ export interface RyuugamesPreview {
   avisoImagen: string | null;
   porCodigo: DupRow[];
   porTitulo: DupRow[];
+  /** Tags de la publicación; los existentes llevan la grafía de la biblioteca. */
+  tagsEncontrados: string[];
+  tagsExistentes: string[];
+  tagsNuevos: string[];
+  avisoTags: string | null;
 }

@@ -531,6 +531,7 @@ export default function App() {
       {ryuuOpen && (
         <RyuugamesDialog
           readOnly={readOnly}
+          idiomas={vocab?.idiomas ?? []}
           onClose={() => setRyuuOpen(false)}
           onAdded={(g) => {
             setRyuuOpen(false);

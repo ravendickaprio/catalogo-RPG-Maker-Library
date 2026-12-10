@@ -146,4 +146,4 @@ export const getDashboard = () => call<Dashboard>("get_dashboard");
 
 /** The app's only network access: the backend asks ryuugames.com once, on explicit user action (ADR-023). */
 export const ryuugamesAnalyze = (url: string) => call<RyuugamesPreview>("ryuugames_analyze", { url });
-export const ryuugamesAdd = (token: number, confirmTitle: boolean) => call<GameDetail>("ryuugames_add", { token, confirmTitle });
+export const ryuugamesAdd = (token: number, confirmTitle: boolean, idioma: string) => call<GameDetail>("ryuugames_add", { token, confirmTitle, idioma });

@@ -419,3 +419,32 @@ Rama `feature/ryuugames-tags`. Amplía `tools/ryuugames/`: no es un scraper nuev
 - Ejecución completa sobre `juegos.db`: unos 1004 códigos, alrededor de 50–60 minutos con 3 s de intervalo. La decide el usuario desde la GUI.
 - El análisis completo y «Aplicar» no se probaron con clics en la ventana real; sí con el núcleo y con la ventana instanciada.
 - Los nombres de círculos o desarrolladores (p. ej. `Shinshi of Shinshi`) son `post_tag` en Ryuugames y se importan como tags. El usuario puede desmarcar esos juegos, pero no tags sueltos.
+
+## Fase 12 — Tags en la importación por URL de escritorio e idioma «Inglés» (2026-12-10, ADR-025)
+Rama `feature/ryuugames-tags`. Amplía `ryuugames.rs` (ADR-023); no cambia el esquema ni los datos existentes.
+
+**Implementado:**
+- `extraer_tags`: las reglas de ADR-024 llevadas a Rust;
+- `clasificar_tags`: con la misma clave normalizada y la grafía de la biblioteca;
+- el análisis pide `wp:featuredmedia,wp:term` en una sola solicitud;
+- la vista previa muestra los tags encontrados, los que ya existen y los nuevos, y un aviso si no se pudieron leer;
+- el alta guarda el juego y sus tags en la misma transacción, con `write::save_tags`;
+- selector de idioma en el diálogo, que empieza en «Inglés»;
+- el formulario de juego nuevo también propone «Inglés».
+
+### Evidencias ejecutadas
+| Verificación | Resultado |
+|---|---|
+| `cargo test` | todos los objetivos en verde: 50 de la librería, entre ellos los nuevos de reglas de tags, tags del legacy con doble espacio o NFD, duplicado sin escrituras, rollback por trigger e idioma guardado |
+| `cargo clippy --all-targets` | 0 avisos |
+| `npx tsc --noEmit` / `npx vitest run` | ok / 157 ok |
+| `cargo test en_vivo_tags -- --ignored` (red real, DB en memoria) | 10 tags reales y ninguna categoría; `adventure` existente reutilizado; 9 nuevos; idioma «Inglés» |
+| `py -3.14 -m unittest discover -s tools/ryuugames` | 51 ok (módulo de sincronización intacto) |
+
+**Revisión de Opus:** la comparación con la biblioteca usaba solo `NOCASE`, que no ignora espacios ni forma Unicode. Un tag del legacy con doble espacio se habría duplicado; se corrigió con la clave normalizada. Además, los dos NUL literales de `ryuugames.rs` se cambiaron por `'\0'`, de modo que git vuelve a tratar el archivo como texto.
+
+**Auditoría Haiku:** confirma el duplicado sin escrituras, el rollback, la red fuera del candado, el contrato Tauri y que el idioma elegido se conserva al volver a analizar. Dos de sus hallazgos eran falsos positivos: confundió el NUL literal con un espacio, y los tests lo desmienten. El tercero se descartó: si no se puede leer la tabla `tags`, la DB está dañada y la consulta de duplicados también fallaría.
+
+### Pendientes
+- No se probó con clics en la ventana real de la app compilada.
+- La importación por URL de la herramienta Python (`ImportarURL`) sigue sin tags y con el idioma por defecto del esquema («Español»).

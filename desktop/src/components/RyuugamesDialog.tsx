@@ -6,6 +6,7 @@ import { RequestSequencer } from "../lib/requestSequencer";
 
 interface Props {
   readOnly: boolean;
+  idiomas: string[];
   onClose: () => void;
   onAdded: (game: GameDetail) => void;
 }
@@ -22,7 +23,23 @@ function Dups({ rows }: { rows: DupRow[] }) {
   );
 }
 
-export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
+function TagList({ label, tags }: { label: string; tags: string[] }) {
+  if (!tags.length) return null;
+  return (
+    <>
+      <p className="cell-muted">
+        {label} ({tags.length})
+      </p>
+      <ul className="tags" aria-label={label}>
+        {tags.map((t) => (
+          <li key={t}>{t}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export default function RyuugamesDialog({ readOnly, idiomas, onClose, onAdded }: Props) {
   const uid = useId();
   const { ref, onKeyDown } = useDialog(onClose, "input");
   const [url, setUrl] = useState("");
@@ -30,6 +47,7 @@ export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
+  const [idioma, setIdioma] = useState("Inglés"); // por defecto; el usuario puede cambiarlo antes de agregar
   const seq = useRef(new RequestSequencer());
 
   const reset = (v: string) => {
@@ -67,7 +85,7 @@ export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
     const t = seq.current.next();
     setBusy(true);
     setError(null);
-    ryuugamesAdd(preview.token, confirmed).then(
+    ryuugamesAdd(preview.token, confirmed, idioma).then(
       onAdded, // aunque se editara la URL mientras tanto: la fila ya se agregó y hay que refrescar
       (e) => {
         if (!seq.current.isLatest(t)) return;
@@ -134,6 +152,21 @@ export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
               </p>
               {preview.avisoImagen && <p className="note">{preview.avisoImagen}</p>}
               <p className="description scroll">{preview.descripcion}</p>
+              <div className="form-row">
+                <label htmlFor={`${uid}-i`}>Idioma</label>
+                <select id={`${uid}-i`} value={idioma} onChange={(e) => setIdioma(e.target.value)}>
+                  {(idiomas.includes(idioma) ? idiomas : [idioma, ...idiomas]).map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <h4>Tags</h4>
+              {preview.avisoTags && <p className="note">{preview.avisoTags}</p>}
+              {preview.tagsEncontrados.length === 0 && !preview.avisoTags && <p className="cell-muted">Sin tags en la publicación</p>}
+              <TagList label="Ya existen en la biblioteca" tags={preview.tagsExistentes} />
+              <TagList label="Nuevos" tags={preview.tagsNuevos} />
             </div>
           </div>
         )}
