@@ -225,6 +225,8 @@ fn url_imagen(post: &Value) -> String {
 }
 
 // ---------------------------------------------------------------- tags
+const AVISO_AVIF: &str =
+    "La portada está en formato AVIF y la app no puede convertirla: se agregará sin imagen. Búscala y ponla a mano.";
 const TAGS_MAX: usize = 50; // tope de write::validate_input
 
 /// Tags visibles de la publicación (solo taxonomía `post_tag`, no categorías); mismas reglas que
@@ -341,13 +343,35 @@ pub fn identificar_juego(post: &Value) -> Result<Option<(String, &'static str)>,
 }
 
 // ---------------------------------------------------------------- idioma y tipo
-/// (idioma, tipo) para un juego nuevo según sus tags: `ENG` → Inglés, si no Japonés; `RPGM` → RPG.
-/// Se usan los valores que ya tiene la biblioteca («Inglés»/«Japonés», ADR-025), no «English».
-/// Sin tags legibles no se infiere el idioma; sin `RPGM` no se infiere el tipo.
+/// (idioma, tipo) para un juego nuevo según sus tags. Valores de la biblioteca, en español (ADR-025):
+/// un tag de inglés (`ENG`, `English`…) → «Inglés», si no «Japonés»; `VN`/`Visual Novel` → «Visual Novel»,
+/// con prioridad sobre `RPGM`/`RPG`/`RPG Maker`… → «RPG». Los tags se guardan tal cual vienen.
+/// Sin tags legibles no se infiere el idioma; sin tags de tipo no se infiere el tipo.
 pub fn inferir(tags: &[String], tags_leidos: bool) -> (Option<&'static str>, Option<&'static str>) {
-    let tiene = |t: &str| tags.iter().any(|x| norm_tag(x).eq_ignore_ascii_case(t));
-    let idioma = tags_leidos.then(|| if tiene("ENG") { "Inglés" } else { "Japonés" });
-    (idioma, tiene("RPGM").then_some("RPG"))
+    // clave: minúsculas ASCII sin espacios ni signos («RPG Maker MZ» → «rpgmakermz»)
+    let claves: Vec<String> = tags
+        .iter()
+        .map(|t| {
+            norm_tag(t)
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .collect::<String>()
+                .to_ascii_lowercase()
+        })
+        .collect();
+    let hay = |re: &Regex| claves.iter().any(|k| re.is_match(k));
+    let ingles = hay(rx!(
+        r"^(en|eng|english)(translat(ed|ion)|patch|version|ver)?$"
+    ));
+    let idioma = tags_leidos.then_some(if ingles { "Inglés" } else { "Japonés" });
+    let tipo = if hay(rx!(r"^(vn|visualnovels?)$")) {
+        Some("Visual Novel")
+    } else if hay(rx!(r"^rpg(m|maker)?(mv|mz|vx|vxace|xp|2000|2003)?$")) {
+        Some("RPG")
+    } else {
+        None
+    };
+    (idioma, tipo)
 }
 
 // ---------------------------------------------------------------- duplicados
@@ -578,6 +602,16 @@ pub fn analyze(
     if img.is_empty() {
         a.aviso_imagen = Some("la publicación no tiene portada; se agregará sin imagen".into());
         return Ok(a);
+    }
+    if img
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .ends_with(".avif")
+    {
+        a.aviso_imagen = Some(AVISO_AVIF.into());
+        return Ok(a); // la app no convierte AVIF: ni se descarga
     }
     let bytes = get(&img, IMG_MAX).map_err(|e| bad(format!("imagen: {e}")))?;
     // p. ej. AVIF, que la app no decodifica: el juego se agrega igual y la portada se pone a mano
@@ -990,7 +1024,14 @@ mod tests {
             "",
             Some("https://img.example/x.png"),
         );
-        let b = run(&db(""), url, &con_img, b"   ftypavif".to_vec(), &calls).unwrap();
+        let b = run(
+            &db(""),
+            url,
+            &con_img,
+            b"\0\0\0\x1cftypavif".to_vec(),
+            &calls,
+        )
+        .unwrap();
         assert!(b.cover.is_none() && b.aviso_imagen.unwrap().contains("sin imagen"));
         // la API devuelve otra publicación / código inválido
         let otra = post("otro", "Otro (RJ01000050)", "Hola.", "", None);
@@ -1194,23 +1235,36 @@ mod tests {
     #[test]
     fn inferir_idioma_y_tipo() {
         let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let f = |v: &[&str]| inferir(&t(v), true);
         assert_eq!(
-            inferir(&t(&["Adventure", " eng ", "RPGM"]), true),
+            f(&["Adventure", " eng ", "RPGM"]),
             (Some("Inglés"), Some("RPG"))
         );
+        for en in ["ENG", "English", "english translated", "Eng Patch", "EN"] {
+            assert_eq!(f(&[en]).0, Some("Inglés"), "{en}");
+        }
+        // no son tags de inglés
         assert_eq!(
-            inferir(&t(&["Eng", "rpgm"]), true),
-            (Some("Inglés"), Some("RPG"))
+            f(&["sweet princessENG", "Englishman", "Japanese"]).0,
+            Some("Japonés")
         );
-        assert_eq!(
-            inferir(&t(&["Adventure", "English"]), true),
-            (Some("Japonés"), None)
-        );
-        assert_eq!(
-            inferir(&t(&["sweet princessENG", "RPG Maker"]), true),
-            (Some("Japonés"), None)
-        );
-        assert_eq!(inferir(&[], true), (Some("Japonés"), None));
+        for rpg in [
+            "RPGM",
+            "rpg",
+            "RPG Maker",
+            "RPGMaker MZ",
+            "RPG Maker VX Ace",
+            "RPGM MV",
+        ] {
+            assert_eq!(f(&[rpg]).1, Some("RPG"), "{rpg}");
+        }
+        assert_eq!(f(&["SRPG", "RPGN", "Action RPG"]).1, None);
+        for vn in ["VN", "Visual Novel", "visual  novels"] {
+            assert_eq!(f(&[vn]).1, Some("Visual Novel"), "{vn}");
+        }
+        // las dos: gana VN
+        assert_eq!(f(&["RPGM", "VN"]).1, Some("Visual Novel"));
+        assert_eq!(f(&[]), (Some("Japonés"), None));
         // tags ilegibles: no se infiere el idioma (la ausencia de ENG no significa nada)
         assert_eq!(inferir(&[], false), (None, None));
     }
@@ -1242,7 +1296,7 @@ mod tests {
         let pv = a.preview(1);
         assert_eq!(
             (pv.idioma_inferido, pv.tipo_inferido),
-            (Some("Inglés"), None)
+            (Some("Inglés"), Some("Visual Novel"))
         );
         assert!(pv.por_codigo.is_empty() && pv.por_titulo.is_empty() && pv.parecidos.is_empty());
         let g = insert(&c, &a, false, "Inglés", "Visual Novel").unwrap();
@@ -1289,6 +1343,29 @@ mod tests {
             None,
         );
         assert!(analizar_con(&c, &p).parecidos.is_empty());
+    }
+
+    #[test]
+    fn portada_avif_solo_avisa() {
+        let c = db("");
+        let calls = Default::default();
+        let p = post(
+            "x-rj01000001",
+            "X Juego",
+            "Hola.",
+            "",
+            Some("https://img.example/c.AVIF?v=2"),
+        );
+        let a = run(
+            &c,
+            "https://www.ryuugames.com/x-rj01000001/",
+            &p,
+            vec![],
+            &calls,
+        )
+        .unwrap();
+        assert!(a.cover.is_none() && a.aviso_imagen.as_deref() == Some(AVISO_AVIF));
+        assert_eq!(calls.borrow().len(), 1); // solo la API: la portada AVIF no se descarga
     }
 
     #[test]
@@ -1362,7 +1439,9 @@ mod tests {
         );
         assert_eq!(a.codigo, "");
         assert_eq!(pv.idioma_inferido, Some("Inglés"));
-        let g = insert(&c, &a, false, "Inglés", "RPG").unwrap();
+        assert_eq!(pv.tipo_inferido, Some("Visual Novel"));
+        assert_eq!(a.aviso_imagen.as_deref(), Some(AVISO_AVIF));
+        let g = insert(&c, &a, false, "Inglés", "Visual Novel").unwrap();
         assert_eq!(g.tags.len(), a.tags.len());
     }
 }

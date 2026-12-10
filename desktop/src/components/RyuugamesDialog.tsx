@@ -190,7 +190,7 @@ export default function RyuugamesDialog({ readOnly, idiomas, tipos, onClose, onA
                 value={idioma}
                 options={idiomas}
                 onChange={setIdioma}
-                hint={preview.idiomaInferido ? `Inferido: ${preview.idiomaInferido} (${preview.idiomaInferido === "Inglés" ? "tag ENG" : "sin tag ENG"})` : "No inferido (tags ilegibles): valor por defecto"}
+                hint={preview.idiomaInferido ? `Inferido: ${preview.idiomaInferido} (${preview.idiomaInferido === "Inglés" ? "tag de inglés" : "sin tag de inglés"})` : "No inferido (tags ilegibles): valor por defecto"}
               />
               <Choice
                 id={`${uid}-g`}
@@ -198,7 +198,7 @@ export default function RyuugamesDialog({ readOnly, idiomas, tipos, onClose, onA
                 value={tipo}
                 options={tipos}
                 onChange={setTipo}
-                hint={preview.tipoInferido ? `Inferido: ${preview.tipoInferido} (tag RPGM)` : "Sin tag RPGM: valor por defecto"}
+                hint={preview.tipoInferido ? `Inferido por tags: ${preview.tipoInferido}` : "Sin tag de tipo (RPGM, VN…): valor por defecto"}
               />
               <h4>Tags</h4>
               {preview.avisoTags && <p className="note">{preview.avisoTags}</p>}

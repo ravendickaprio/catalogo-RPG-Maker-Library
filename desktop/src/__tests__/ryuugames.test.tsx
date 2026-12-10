@@ -122,9 +122,9 @@ describe("RyuugamesDialog", () => {
     render(<RyuugamesDialog tipos={["RPG", "Visual Novel"]} idiomas={["Inglés", "Japonés"]} readOnly={false} onClose={vi.fn()} onAdded={vi.fn()} />);
     await analyze();
     expect((screen.getByLabelText("Idioma") as HTMLSelectElement).value).toBe("Japonés");
-    expect(screen.getByText("Inferido: Japonés (sin tag ENG)")).toBeTruthy();
+    expect(screen.getByText("Inferido: Japonés (sin tag de inglés)")).toBeTruthy();
     expect((screen.getByLabelText("Tipo") as HTMLSelectElement).value).toBe("RPG");
-    expect(screen.getByText("Sin tag RPGM: valor por defecto")).toBeTruthy();
+    expect(screen.getByText("Sin tag de tipo (RPGM, VN…): valor por defecto")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Tipo"), { target: { value: "Visual Novel" } });
     fireEvent.click(addBtn()!);
     await waitFor(() =>
