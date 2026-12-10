@@ -15,6 +15,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -132,10 +133,10 @@ class Cliente:
         raise AssertionError("inalcanzable")
 
 
-def url_busqueda(codigo):
+def url_busqueda(codigo, embed="wp:featuredmedia"):
     q = urllib.parse.urlencode({
-        "search": codigo, "per_page": 10, "_embed": "wp:featuredmedia",
-        "_fields": "id,link,slug,title,content,featured_media,_links,_embedded"})
+        "search": codigo, "per_page": 10, "_embed": embed,
+        "_fields": "id,link,slug,title,content,featured_media,tags,_links,_embedded"})
     return f"{BASE}/wp-json/wp/v2/posts?{q}"
 
 
@@ -289,17 +290,17 @@ def carpeta_trabajo(db_path):
     return Path(db_path).resolve().parent / "recuperacion_ryuugames"
 
 
-def ruta_sesion(db_path):
-    return carpeta_trabajo(db_path) / f"{Path(db_path).stem}_sesion.json"
+def ruta_sesion(db_path, sufijo=""):
+    return carpeta_trabajo(db_path) / f"{Path(db_path).stem}{sufijo}_sesion.json"
 
 
-def cargar_sesion(db_path):
-    p = ruta_sesion(db_path)
+def cargar_sesion(db_path, sufijo=""):
+    p = ruta_sesion(db_path, sufijo)
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
 
 
-def guardar_sesion(db_path, sesion):
-    p = ruta_sesion(db_path)
+def guardar_sesion(db_path, sesion, sufijo=""):
+    p = ruta_sesion(db_path, sufijo)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(sesion, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -487,7 +488,8 @@ def aplicar(db_path, sesion, ids, reemplazar_titulo=()):
             res["actualizados"].append(r["id"])
         con.execute("COMMIT")
     except BaseException:
-        con.execute("ROLLBACK")
+        if con.in_transaction:  # SQLite pudo revertir sola (p. ej. disco lleno)
+            con.execute("ROLLBACK")
         raise
     finally:
         con.close()
@@ -544,21 +546,274 @@ def resumen(total, regs, sesion, aplicacion=None):
     }
 
 
-def escribir_informes(db_path, total, regs, sesion, aplicacion=None):
+def _escribir_informe(db_path, prefijo, cabecera, filas, lineas):
     carpeta = carpeta_trabajo(db_path)
     carpeta.mkdir(parents=True, exist_ok=True)
     sello = f"{datetime.now():%Y%m%d-%H%M%S}"
-    csv_path, txt_path = carpeta / f"informe_{sello}.csv", carpeta / f"informe_{sello}.txt"
+    csv_path, txt_path = carpeta / f"{prefijo}_{sello}.csv", carpeta / f"{prefijo}_{sello}.txt"
     with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
-        w.writerow([t for _, t in CSV_CAMPOS])
-        for fila in filas_informe(regs, sesion):
-            w.writerow([fila.get(k, "") for k, _ in CSV_CAMPOS])
+        w.writerow(cabecera)
+        w.writerows(filas)
+    txt_path.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+    return csv_path, txt_path
+
+
+def escribir_informes(db_path, total, regs, sesion, aplicacion=None):
     lineas = [f"{k}: {v}" for k, v in resumen(total, regs, sesion, aplicacion).items()]
     if aplicacion and aplicacion.get("backup"):
         lineas.append(f"Backup: {aplicacion['backup']}")
-    txt_path.write_text("\n".join(lineas) + "\n", encoding="utf-8")
-    return csv_path, txt_path
+    return _escribir_informe(db_path, "informe", [t for _, t in CSV_CAMPOS],
+                             ([fila.get(k, "") for k, _ in CSV_CAMPOS] for fila in filas_informe(regs, sesion)), lineas)
+
+
+# ---------------------------------------------------------------- sincronizar tags
+TAGS_MAX_JUEGO = 50    # igual que write.rs validate_input
+TAGS_MAX_LONG = 100
+FINALES_TAGS = {"verificada", "sin_tags", "no_encontrado", "dudosa"}
+_MINUS_ASCII = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def norm_tag(nombre):
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", html.unescape(nombre or ""))).strip()
+
+
+def clave_tag(nombre):
+    """Minúsculas solo ASCII, como el COLLATE NOCASE de SQLite."""
+    return norm_tag(nombre).translate(_MINUS_ASCII)
+
+
+def extraer_tags(post):
+    """Nombres de las etiquetas (post_tag) de la publicación; las categorías no cuentan."""
+    grupos = (post.get("_embedded") or {}).get("wp:term") or []
+    terminos = [t for g in grupos if isinstance(g, list) for t in g
+                if isinstance(t, dict) and t.get("taxonomy") == "post_tag"]
+    if post.get("tags") and not terminos:
+        raise ValueError("la publicación tiene etiquetas pero la respuesta no las incluye")
+    vistos, out = set(), []
+    for t in terminos:
+        n = norm_tag(t.get("name"))
+        if n and "\x00" not in n and len(n) <= TAGS_MAX_LONG and clave_tag(n) not in vistos:
+            vistos.add(clave_tag(n))
+            out.append(n)
+    return out
+
+
+def leer_juegos_tags(db_path):
+    """(total, regs de Ryuugames, {juego_id: [tags]}, {clave: (tag_id, nombre)}). Solo lectura, sin BLOBs."""
+    con = conectar_ro(db_path)
+    try:
+        total = con.execute("SELECT count(*) FROM juegos").fetchone()[0]
+        filas = con.execute("SELECT id, codigo, titulo FROM juegos "
+                            "WHERE lower(trim(coalesce(pagina,''))) = 'ryuugames' ORDER BY id").fetchall()
+        locales = {}
+        for j, nombre in con.execute("SELECT jt.juego_id, t.nombre FROM juego_tags jt JOIN tags t ON t.id = jt.tag_id"):
+            locales.setdefault(j, []).append(nombre)
+        globales = {}
+        for id_, nombre in con.execute("SELECT id, nombre FROM tags ORDER BY id"):
+            globales.setdefault(clave_tag(nombre), (id_, norm_tag(nombre)))
+    finally:
+        con.close()
+    regs = []
+    for id_, codigo, titulo in filas:
+        busq, clase = clasificar_codigo(codigo)
+        regs.append({"id": id_, "codigo": codigo, "titulo": titulo or "", "codigo_busqueda": busq, "clase": clase})
+    return total, regs, locales, globales
+
+
+def procesar_tags(cliente, reg):
+    """Una búsqueda por juego. Nunca toca la DB."""
+    r = {"id": reg["id"], "codigo": reg["codigo"], "codigo_busqueda": reg["codigo_busqueda"],
+         "titulo": reg["titulo"], "url": "", "tags_web": [], "estado": "", "motivo": ""}
+    try:
+        posts = json.loads(cliente.get(url_busqueda(reg["codigo_busqueda"], "wp:term"), max_bytes=8 * 1024 * 1024))
+        if not isinstance(posts, list):
+            raise ValueError("la API no devolvió una lista")
+        validacion, post, r["motivo"] = validar(reg["codigo_busqueda"], posts)
+        if not post:
+            r["estado"] = validacion
+            return r
+        r["url"] = post.get("link", "")
+        r["tags_web"] = extraer_tags(post)
+    except ErrorHttp as e:
+        r.update(estado="error_http", motivo=str(e))
+        return r
+    except ValueError as e:
+        r.update(estado="error_parsing", motivo=f"parsing: {e}")
+        return r
+    r["estado"] = "verificada" if r["tags_web"] else "sin_tags"
+    if not r["tags_web"]:
+        r["motivo"] = "la publicación no tiene etiquetas"
+    return r
+
+
+def analizar_tags(db_path, cliente, reconsultar=False, progreso=None):
+    """Dry run: consulta los juegos pendientes y guarda la sesión tras cada uno. No modifica la DB.
+
+    Devuelve (sesion, motivo_parada | None). `reconsultar` repite también no encontrados, dudosos y sin tags.
+    """
+    _, regs, _, _ = leer_juegos_tags(db_path)
+    sesion = cargar_sesion(db_path, "_tags")
+
+    def pendiente(reg):
+        prev = sesion.get(str(reg["id"]))
+        if not prev or prev.get("codigo") != reg["codigo"] or prev.get("estado") not in FINALES_TAGS:
+            return True
+        return reconsultar and prev["estado"] != "verificada"
+    cola = [r for r in regs if r["clase"] == "elegible" and pendiente(r)]
+    for i, reg in enumerate(cola, 1):
+        if progreso:
+            progreso(i - 1, len(cola), reg["codigo_busqueda"])
+        try:
+            r = procesar_tags(cliente, reg)
+        except Cancelado:
+            return sesion, "cancelado por el usuario"
+        except Bloqueado as e:
+            log.error("detenido por el sitio: %s", e)
+            return sesion, f"el sitio bloqueó o limitó las solicitudes ({e}); proceso detenido"
+        log.info("%s → %s %s", reg["codigo_busqueda"], r["estado"], r["motivo"])
+        sesion[str(reg["id"])] = r
+        guardar_sesion(db_path, sesion, "_tags")
+    if progreso:
+        progreso(len(cola), len(cola), "")
+    return sesion, None
+
+
+def comparar(resultado, tags_locales, globales):
+    """Qué cambiaría para un juego verificado. Los nuevos usan la grafía global si el tag ya existe."""
+    locales = {clave_tag(t) for t in tags_locales}
+    existentes, candidatos = [], []
+    for t in resultado["tags_web"]:
+        (existentes if clave_tag(t) in locales else candidatos).append(t)
+    hueco = max(0, TAGS_MAX_JUEGO - len(locales))
+    nuevos = [globales[clave_tag(t)][1] if clave_tag(t) in globales else t for t in candidatos[:hueco]]
+    de_globales = [clave_tag(t) in globales for t in candidatos[:hueco]]
+    return {"existentes": existentes, "nuevos": nuevos,
+            "reutilizados": [n for n, g in zip(nuevos, de_globales) if g],
+            "creados": [n for n, g in zip(nuevos, de_globales) if not g],
+            "recortados": len(candidatos) - len(nuevos)}
+
+
+def filas_tags(regs, sesion, tags_por_juego, globales):
+    """Una fila de vista previa por juego de Ryuugames."""
+    textos = {"no_encontrado": "No encontrado", "dudosa": "Coincidencia dudosa", "sin_tags": "Sin tags encontrados",
+              "error_http": "Error HTTP", "error_parsing": "Error de parsing"}
+    filas = []
+    for reg in regs:
+        f = {"id": reg["id"], "codigo": reg["codigo"] or "", "titulo": reg["titulo"], "url": "", "tags_web": [],
+             "existentes": [], "nuevos": [], "creados": [], "estado": "", "motivo": "", "seleccionable": False}
+        r = sesion.get(str(reg["id"]))
+        if reg["clase"] != "elegible":
+            f.update(resultado="Excluido", motivo="código inválido" if reg["clase"] == "invalido" else "sin «R» tras quitar RY-")
+        elif not r or r.get("codigo") != reg["codigo"]:
+            f["resultado"] = "Pendiente"
+        else:
+            f.update(url=r["url"], tags_web=r["tags_web"], estado=r["estado"], motivo=r["motivo"])
+            if r["estado"] != "verificada":
+                f["resultado"] = textos[r["estado"]]
+            else:
+                c = comparar(r, tags_por_juego.get(reg["id"], []), globales)
+                f.update(existentes=c["existentes"], nuevos=c["nuevos"], creados=c["creados"])
+                if c["recortados"]:
+                    f["motivo"] = f"{c['recortados']} tags omitidos por el límite de {TAGS_MAX_JUEGO} por juego"
+                f["seleccionable"] = bool(c["nuevos"])
+                f["resultado"] = f"Agregar {len(c['nuevos'])} tags" if c["nuevos"] else "Actualizado"
+        filas.append(f)
+    return filas
+
+
+def aplicar_tags(db_path, sesion, ids):
+    """Agrega tags y asociaciones en una transacción. Solo INSERT: nunca borra ni toca `juegos`."""
+    elegidos = [sesion[str(i)] for i in ids if sesion.get(str(i), {}).get("estado") == "verificada"
+                and sesion[str(i)]["tags_web"]]
+    res = {"backup": None, "juegos_actualizados": 0, "tags_creados": 0, "tags_reutilizados": 0,
+           "asociaciones": 0, "omitidos": {}}
+    if not elegidos:
+        return res
+    con = sqlite3.connect(db_path, isolation_level=None, timeout=5)
+    con.execute("PRAGMA foreign_keys=ON")
+    try:
+        con.execute("BEGIN IMMEDIATE")
+    except BaseException:
+        con.close()
+        raise
+    try:
+        res["backup"] = str(crear_backup(db_path))
+        globales = {}
+        for id_, nombre in con.execute("SELECT id, nombre FROM tags ORDER BY id"):
+            globales.setdefault(clave_tag(nombre), (id_, norm_tag(nombre)))
+        for r in elegidos:
+            if not con.execute("SELECT 1 FROM juegos WHERE id=? AND codigo IS ?", (r["id"], r["codigo"])).fetchone():
+                res["omitidos"][r["id"]] = "el registro ya no existe o cambió su código"
+                continue
+            locales = [n for (n,) in con.execute(
+                "SELECT t.nombre FROM juego_tags jt JOIN tags t ON t.id = jt.tag_id WHERE jt.juego_id=?", (r["id"],))]
+            nuevos = comparar(r, locales, globales)["nuevos"]
+            if not nuevos:
+                res["omitidos"][r["id"]] = "no hay tags nuevos que agregar"
+                continue
+            asoc = 0
+            for nombre in nuevos:
+                k = clave_tag(nombre)
+                if k in globales:
+                    tag_id = globales[k][0]
+                    res["tags_reutilizados"] += 1
+                else:
+                    res["tags_creados"] += con.execute("INSERT OR IGNORE INTO tags(nombre) VALUES (?)", (nombre,)).rowcount
+                    tag_id = con.execute("SELECT id FROM tags WHERE nombre=? COLLATE NOCASE", (nombre,)).fetchone()[0]
+                    globales[k] = (tag_id, nombre)
+                asoc += con.execute("INSERT OR IGNORE INTO juego_tags(juego_id, tag_id) VALUES (?,?)",
+                                    (r["id"], tag_id)).rowcount
+            res["asociaciones"] += asoc
+            res["juegos_actualizados"] += asoc > 0
+        con.execute("COMMIT")
+    except BaseException:
+        if con.in_transaction:  # SQLite pudo revertir sola (p. ej. disco lleno)
+            con.execute("ROLLBACK")
+        raise
+    finally:
+        con.close()
+    return res
+
+
+CSV_TAGS = ["Código", "Título", "URL consultada", "Tags encontrados", "Tags existentes", "Tags nuevos",
+            "Resultado", "Motivo de omisión o error"]
+
+
+def resumen_tags(total, regs, filas, aplicacion=None):
+    ap = aplicacion or {}
+    n = lambda f: sum(1 for x in filas if f(x))
+    return {
+        "Total de juegos registrados": total,
+        "Juegos de Ryuugames": len(regs),
+        "Con código válido": sum(r["clase"] == "elegible" for r in regs),
+        "Excluidos": sum(r["clase"] == "excluido" for r in regs),
+        "Publicaciones encontradas": n(lambda x: x["estado"] in ("verificada", "sin_tags")),
+        "No encontradas": n(lambda x: x["estado"] == "no_encontrado"),
+        "Coincidencias dudosas": n(lambda x: x["estado"] == "dudosa"),
+        "Sin tags": n(lambda x: x["estado"] == "sin_tags"),
+        "Tags extraídos (total)": sum(len(x["tags_web"]) for x in filas),
+        "Tags que ya existían (asociados)": sum(len(x["existentes"]) for x in filas),
+        "Tags por agregar (previstos)": sum(len(x["nuevos"]) for x in filas),
+        "Tags nuevos creados": ap.get("tags_creados", 0),
+        "Asociaciones nuevas": ap.get("asociaciones", 0),
+        "Juegos ya actualizados": n(lambda x: x["resultado"] == "Actualizado"),
+        "Errores HTTP": n(lambda x: x["estado"] == "error_http"),
+        "Errores de parsing": n(lambda x: x["estado"] == "error_parsing"),
+        "Errores de SQLite": ap.get("errores_sqlite", 0),
+    }
+
+
+def escribir_informe_tags(db_path, filas, resumen, backup=None):
+    """`resumen` es el dict de resumen_tags."""
+    lineas = [f"{k}: {v}" for k, v in resumen.items()]
+    if backup:
+        lineas.append(f"Backup: {backup}")
+    j = "; ".join
+    return _escribir_informe(
+        db_path, "informe_tags", CSV_TAGS,
+        ([f["codigo"], f["titulo"], f["url"], j(f["tags_web"]), j(f["existentes"]), j(f["nuevos"]),
+          f["resultado"], f["motivo"]] for f in filas), lineas)
 
 
 def configurar_log(db_path):
@@ -723,7 +978,8 @@ def agregar_juego(db_path, datos, confirmar_titulo=False, backup=False):
             (datos["titulo"], datos["descripcion"], datos.get("imagen_webp"), datos["codigo"])).lastrowid
         con.execute("COMMIT")
     except BaseException:
-        con.execute("ROLLBACK")
+        if con.in_transaction:  # SQLite pudo revertir sola (p. ej. disco lleno)
+            con.execute("ROLLBACK")
         raise
     finally:
         con.close()

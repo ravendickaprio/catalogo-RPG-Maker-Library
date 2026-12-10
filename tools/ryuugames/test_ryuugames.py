@@ -450,11 +450,11 @@ class Importacion(Base):
             rg.identificar_juego(largo)
         con = sqlite3.connect(self.db)
         con.execute("UPDATE juegos SET codigo='RY-RJ01000003	' WHERE id=3")
-        con.execute("UPDATE juegos SET codigo='RY-RJ01000002 ' WHERE id=2")
+        con.execute("UPDATE juegos SET codigo='RY-RA25000002 ' WHERE id=2")
         con.commit()
         con.close()
         self.assertEqual([r["id"] for r in self.duplicados("RJ01000003", "x")[0]], [3])
-        self.assertEqual([r["id"] for r in self.duplicados("RJ01000002", "x")[0]], [2])
+        self.assertEqual([r["id"] for r in self.duplicados("RA25000002", "x")[0]], [2])
 
     def test_duplicados_steam(self):
         con = sqlite3.connect(self.db)
@@ -586,6 +586,149 @@ class Importacion(Base):
         for malo in (dict(d, codigo="RJ01000050"), dict(d, descripcion=""), dict(d, por_codigo=[{"id": 1}])):
             with self.assertRaises(ValueError):
                 rg.agregar_juego(self.db, malo)
+
+
+def resp(codigo, tags, cats=("Categoría",)):
+    p = post(1, f"x-{codigo.lower()}", f"X ({codigo})", "d")
+    p["tags"] = list(range(len(tags)))
+    p["_embedded"] = {"wp:term": [[{"taxonomy": "category", "name": c} for c in cats],
+                                  [{"taxonomy": "post_tag", "name": t} for t in tags]]}
+    return [p]
+
+
+class SincronizarTags(Base):
+    def conteos(self):
+        con = sqlite3.connect(self.db)
+        try:
+            return (con.execute("SELECT count(*) FROM tags").fetchone()[0],
+                    con.execute("SELECT count(*) FROM juego_tags").fetchone()[0])
+        finally:
+            con.close()
+
+    def tags_de(self, juego):
+        con = sqlite3.connect(self.db)
+        try:
+            return sorted(n for (n,) in con.execute(
+                "SELECT t.nombre FROM juego_tags jt JOIN tags t ON t.id=jt.tag_id WHERE juego_id=?", (juego,)))
+        finally:
+            con.close()
+
+    def sql(self, q, *a):
+        con = sqlite3.connect(self.db)
+        con.execute(q, a)
+        con.commit()
+        con.close()
+
+    def analizar(self, respuestas, **kw):
+        op = Opener(respuestas)
+        sesion, parada = rg.analizar_tags(self.db, cliente(op), **kw)
+        self.assertIsNone(parada)
+        return sesion, op
+
+    def test_extraer_tags(self):
+        p = resp("RJ1", ["Big &amp; Bold", "  Fan\u00a0 tasy ", "fan tasy", "x" * 101, "", "Action", "action", "a\0b"])[0]
+        self.assertEqual(rg.extraer_tags(p), ["Big & Bold", "Fan tasy", "Action"])
+        self.assertEqual(rg.extraer_tags({"tags": [], "_embedded": {}}), [])
+        for malo in ({"tags": [3]}, {"tags": [3], "_embedded": {"wp:term": [[{"taxonomy": "category", "name": "C"}]]}}):
+            with self.assertRaises(ValueError):
+                rg.extraer_tags(malo)
+        self.assertEqual(rg.clave_tag(" ÉLite  Ñ "), "Élite Ñ")
+
+    def test_estados_sin_cambios(self):
+        antes = self.sha()
+        sesion, op = self.analizar({"RJ01000001": [], "RA25000002": resp("RA25000002", []),
+                                    "RJ01000004": RESPUESTAS["RJ01000004"]})
+        self.assertEqual(self.sha(), antes)  # dry run
+        self.assertEqual(len(op.urls), 6)    # 5, 6 y 7 (excluidos/inválido): sin solicitudes
+        self.assertEqual({r["estado"] for r in sesion.values()}, {"no_encontrado", "sin_tags", "dudosa"})
+        self.assertEqual(sesion["2"]["estado"], "sin_tags")
+        self.assertEqual(sesion["4"]["estado"], "dudosa")
+        res = rg.aplicar_tags(self.db, sesion, [1, 2, 3, 4])
+        self.assertEqual((res["asociaciones"], res["backup"]), (0, None))
+        self.assertEqual(self.sha(), antes)
+        _, regs, locales, glob = rg.leer_juegos_tags(self.db)
+        resultados = {f["id"]: f["resultado"] for f in rg.filas_tags(regs, sesion, locales, glob)}
+        self.assertEqual((resultados[1], resultados[2], resultados[4], resultados[5], resultados[7]),
+                         ("No encontrado", "Sin tags encontrados", "Coincidencia dudosa", "Excluido", "Excluido"))
+
+    def test_aplicar_reutiliza_preserva_idempotente(self):
+        self.sql("INSERT INTO tags (nombre) VALUES ('action')")       # global, id 2, sin asociar
+        self.sql("INSERT INTO tags (nombre) VALUES (' Manual ')")     # id 3
+        self.sql("INSERT INTO juego_tags VALUES (1, 3)")
+        antes_juegos = self.filas()
+        sesion, _ = self.analizar({"RJ01000001": resp("RJ01000001", ["Action", "manual", "Magia", "Fantasía"])})
+        _, regs, locales, glob = rg.leer_juegos_tags(self.db)
+        fila = next(f for f in rg.filas_tags(regs, sesion, locales, glob) if f["id"] == 1)
+        self.assertEqual((fila["existentes"], fila["nuevos"], fila["seleccionable"], fila["resultado"]),
+                         (["manual"], ["action", "Magia", "Fantasía"], True, "Agregar 3 tags"))
+        res = rg.aplicar_tags(self.db, sesion, [1])
+        self.assertEqual((res["tags_creados"], res["tags_reutilizados"], res["asociaciones"], res["juegos_actualizados"]),
+                         (2, 1, 3, 1))
+        self.assertTrue(Path(res["backup"]).exists())
+        self.assertEqual(self.conteos(), (5, 5))
+        self.assertEqual(self.tags_de(1), sorted(["t", " Manual ", "action", "Magia", "Fantasía"]))  # nada eliminado
+        self.assertEqual(self.filas(), antes_juegos)  # juegos intacto
+        res2 = rg.aplicar_tags(self.db, sesion, [1])
+        self.assertEqual((res2["asociaciones"], res2["tags_creados"], res2["juegos_actualizados"]), (0, 0, 0))
+        self.assertEqual(self.conteos(), (5, 5))
+        _, regs, locales, glob = rg.leer_juegos_tags(self.db)
+        self.assertEqual(next(f for f in rg.filas_tags(regs, sesion, locales, glob) if f["id"] == 1)["resultado"], "Actualizado")
+
+    def test_asociacion_faltante_de_tag_existente(self):
+        self.sql("INSERT INTO tags (nombre) VALUES ('Action')")
+        sesion, _ = self.analizar({"RA25000002": resp("RA25000002", [" action "])})
+        res = rg.aplicar_tags(self.db, sesion, [2])
+        self.assertEqual((res["tags_creados"], res["asociaciones"]), (0, 1))
+        self.assertEqual(self.tags_de(2), ["Action"])
+
+    def test_rollback(self):
+        sesion, _ = self.analizar({"RJ01000001": resp("RJ01000001", ["A"]), "RA25000002": resp("RA25000002", ["B"])})
+        self.sql("CREATE TRIGGER falla BEFORE INSERT ON juego_tags WHEN NEW.juego_id=2 "
+                 "BEGIN SELECT RAISE(ABORT, 'forzado'); END")
+        antes = self.conteos()
+        with self.assertRaises(sqlite3.DatabaseError):
+            rg.aplicar_tags(self.db, sesion, [1, 2])
+        self.assertEqual(self.conteos(), antes)
+
+    def test_cancelacion(self):
+        cancel = threading.Event()
+        op = Opener({})
+        def abrir(req, timeout=None):
+            cancel.set()
+            return op(req, timeout)
+        sesion, parada = rg.analizar_tags(self.db, rg.Cliente(intervalo=0, abrir=abrir, cancel=cancel))
+        self.assertIn("cancelado", parada)
+        self.assertEqual(list(sesion), ["1"])
+        self.assertEqual(list(rg.cargar_sesion(self.db, "_tags")), ["1"])
+        self.assertEqual(rg.cargar_sesion(self.db), {})  # la sesión de metadatos es otra
+
+    def test_reanudar_y_reconsultar(self):
+        _, op = self.analizar({})
+        self.assertEqual(len(op.urls), 6)
+        _, op = self.analizar({})
+        self.assertEqual(op.urls, [])
+        _, op = self.analizar({}, reconsultar=True)
+        self.assertEqual(len(op.urls), 6)
+
+    def test_limite_50(self):
+        web = [f"Tag{i}" for i in range(60)]
+        sesion, _ = self.analizar({"RJ01000001": resp("RJ01000001", web)})
+        _, regs, locales, glob = rg.leer_juegos_tags(self.db)
+        fila = next(f for f in rg.filas_tags(regs, sesion, locales, glob) if f["id"] == 1)
+        self.assertEqual(len(fila["nuevos"]), 49)
+        self.assertIn("11", fila["motivo"])
+        rg.aplicar_tags(self.db, sesion, [1])
+        self.assertEqual(len(self.tags_de(1)), 50)
+
+    def test_informe(self):
+        sesion, _ = self.analizar({"RJ01000001": resp("RJ01000001", ["Action", "Magia"])})
+        total, regs, locales, glob = rg.leer_juegos_tags(self.db)
+        filas = rg.filas_tags(regs, sesion, locales, glob)
+        res = rg.resumen_tags(total, regs, filas)
+        csv_p, txt_p = rg.escribir_informe_tags(self.db, filas, res)
+        self.assertIn("Action; Magia", csv_p.read_text(encoding="utf-8-sig"))
+        self.assertIn("Juegos de Ryuugames: 9", txt_p.read_text(encoding="utf-8"))
+        self.assertIn("Tags extraídos (total): 2", txt_p.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -38,6 +38,15 @@ Las sesiones se pueden reanudar: al volver a abrir la misma DB solo se buscan lo
 - Debe tener bloque `DESCRIPTION` y, si tiene portada, esta debe ser válida (WebP 300×300 q65, en memoria). Sin portada se agrega sin imagen, con aviso.
 - Se inserta una sola fila con `pagina='ryuugames'` y `tipo='RPG'`; el resto de columnas toma el valor por defecto de la tabla (`estado='Sin empezar'`, `idioma='Español'`…). Es un único `INSERT` en una transacción que se revierte ante cualquier error, y no se escriben archivos salvo el backup: como la app de escritorio, se hace un backup automático antes de la primera alta de cada DB abierta.
 
+## Sincronizar tags
+**Sincronizar tags…** (se activa al elegir una DB) agrega a cada juego con `pagina='ryuugames'` los tags de su publicación. **Analizar** no modifica la DB; **Aplicar seleccionados…** escribe.
+- Solo cuentan las etiquetas (`post_tag`, el bloque TAGS de la página); las categorías se ignoran. Nombres normalizados: entidades HTML, NFC y espacios colapsados; sin duplicados (mayúsculas/minúsculas ASCII como `COLLATE NOCASE`), máx. 100 caracteres.
+- Misma validación de coincidencia que arriba; los códigos excluidos o inválidos no hacen ninguna solicitud. Si la publicación tiene etiquetas pero la respuesta no las trae, es un error de parsing, no «sin tags».
+- **Solo suma:** reutiliza el tag global si ya existe (con su grafía), crea los que faltan e inserta las asociaciones que no existían. No borra ni modifica tags, asociaciones ni la tabla `juegos`. Máximo 50 tags por juego (como la app): el excedente se omite y se anota.
+- Aplicar crea un backup, revalida cada juego bajo bloqueo y es una sola transacción (se revierte entera ante un error). Repetirlo no inserta nada.
+- *Volver a consultar* repite no encontrados, dudosos y sin tags; las verificadas no se vuelven a consultar.
+- Archivos en `recuperacion_ryuugames/`: `<db>_tags_sesion.json` (reanudar) e `informe_tags_<fecha>.csv` / `.txt` (tras analizar y tras aplicar).
+
 ## Archivos generados
 Junto a la DB:
 - `backups/<db>.bak-<fecha>-ryuugames`: copia hecha con la API de backup de SQLite y verificada con `integrity_check`. No sobrescribe backups anteriores.

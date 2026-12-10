@@ -4,6 +4,7 @@ Uso:  py -3.14 tools/ryuugames/recuperar_ryuugames.py
 """
 import io
 import queue
+import sqlite3
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -178,6 +179,212 @@ class ImportarURL(tk.Toplevel):
         self.destroy()
 
 
+class SincronizarTags(tk.Toplevel):
+    """Agrega a cada juego de Ryuugames los tags de su publicación (solo suma; ver README)."""
+    COLS = [("sel", "Aplicar", 60), ("codigo", "Código", 110), ("titulo", "Título", 180), ("url", "URL", 180),
+            ("tags_web", "Tags web", 200), ("existentes", "Existentes", 140), ("nuevos", "Nuevos", 160),
+            ("estado", "Coincidencia", 100), ("resultado", "Resultado", 130)]
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app, self.db = app, app.db
+        self.title("Sincronizar tags")
+        self.geometry("1200x620")
+        self.transient(app)
+        self.grab_set()  # una sola tarea de red a la vez con la ventana principal
+        self.cancel, self.cola = threading.Event(), queue.Queue()
+        self.ocupado = self.aplicando = False
+        self.filas, self.marcados, self.sesion = {}, set(), {}
+        self.tabla = None
+        opc = ttk.Frame(self, padding=8)
+        opc.pack(fill="x")
+        ttk.Label(opc, text="Intervalo entre solicitudes (s):").pack(side="left")
+        self.intervalo = tk.DoubleVar(value=3.0)
+        ttk.Spinbox(opc, from_=1, to=30, increment=0.5, width=5, textvariable=self.intervalo).pack(side="left", padx=4)
+        self.reconsultar = tk.BooleanVar(value=False)
+        ttk.Checkbutton(opc, text="Volver a consultar no encontrados/dudosos", variable=self.reconsultar).pack(side="left", padx=12)
+        self.btn_analizar = ttk.Button(opc, text="Analizar (no modifica la DB)", command=self.analizar)
+        self.btn_analizar.pack(side="left", padx=4)
+        self.btn_cancelar = ttk.Button(opc, text="Cancelar", command=self.cancel.set, state="disabled")
+        self.btn_cancelar.pack(side="left")
+        self.barra = ttk.Progressbar(opc, length=200)
+        self.barra.pack(side="left", padx=12)
+        self.lbl_estado = ttk.Label(opc)
+        self.lbl_estado.pack(side="left")
+        self.lbl_cuentas = ttk.Label(self, padding=(8, 0), text="Leyendo la base de datos…")
+        self.lbl_cuentas.pack(fill="x")
+        marco = ttk.Frame(self, padding=8)
+        marco.pack(fill="both", expand=True)
+        self.tabla = ttk.Treeview(marco, columns=[c for c, _, _ in self.COLS], show="headings", selectmode="browse")
+        for c, t, w in self.COLS:
+            self.tabla.heading(c, text=t)
+            self.tabla.column(c, width=w, stretch=c in ("titulo", "tags_web", "nuevos"))
+        sb = ttk.Scrollbar(marco, orient="vertical", command=self.tabla.yview)
+        self.tabla.configure(yscrollcommand=sb.set)
+        self.tabla.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.tabla.bind("<Button-1>", self._clic)
+        self.tabla.bind("<space>", lambda e: self._alternar(self.tabla.focus()))
+        pie = ttk.Frame(self, padding=8)
+        pie.pack(fill="x")
+        ttk.Button(pie, text="Marcar todas", command=self.marcar_todas).pack(side="left")
+        ttk.Button(pie, text="Desmarcar", command=self.desmarcar).pack(side="left", padx=4)
+        self.btn_aplicar = ttk.Button(pie, text="Aplicar seleccionados…", command=self.aplicar, state="disabled")
+        self.btn_aplicar.pack(side="right")
+        self.protocol("WM_DELETE_WINDOW", self._cerrar)
+        self._trabajar(lambda: self._cargar(), "datos")
+
+    def _cargar(self):
+        total, regs, locales, glob = rg.leer_juegos_tags(self.db)
+        sesion = rg.cargar_sesion(self.db, "_tags")
+        return None, total, regs, sesion, rg.filas_tags(regs, sesion, locales, glob), None
+
+    def _trabajar(self, fn, destino):
+        self.ocupado = True
+        self.cancel.clear()
+        self._botones()
+
+        def hilo():
+            try:
+                self.cola.put((destino, fn()))
+            except Exception as e:
+                rg.log.exception("tags")
+                self.cola.put(("error", e))
+        threading.Thread(target=hilo, daemon=True).start()
+        self.after(100, self._sondear)
+
+    def _botones(self):
+        libre = not self.ocupado
+        self.btn_analizar.config(state="normal" if libre else "disabled")
+        self.btn_cancelar.config(state="normal" if self.ocupado and not self.aplicando else "disabled")
+        self.btn_aplicar.config(state="normal" if libre and self.marcados else "disabled")
+
+    def analizar(self):
+        try:
+            intervalo = max(1.0, float(self.intervalo.get()))
+        except (tk.TclError, ValueError):
+            intervalo = 3.0
+        cli, db, rec = rg.Cliente(intervalo=intervalo, cancel=self.cancel), self.db, self.reconsultar.get()
+
+        def trabajo():
+            _, parada = rg.analizar_tags(db, cli, rec, lambda i, n, c: self.cola.put(("prog", i, n, c)))
+            _, total, regs, sesion, filas, _ = self._cargar()
+            informe = rg.escribir_informe_tags(db, filas, rg.resumen_tags(total, regs, filas))
+            return parada, total, regs, sesion, filas, informe
+        self._trabajar(trabajo, "analizado")
+
+    def aplicar(self):
+        ids = sorted(self.marcados)
+        nuevos = sum(len(self.filas[str(i)]["nuevos"]) for i in ids)
+        if not messagebox.askyesno("Aplicar tags", (
+                f"Se agregarán {nuevos} tags a {len(ids)} juegos (solo se agrega: no se quita ni se cambia nada más).\n\n"
+                "Antes se creará un backup de la DB. ¿Continuar?"), parent=self):
+            return
+        self.aplicando = True
+        db, sesion = self.db, self.sesion
+
+        def trabajo():
+            try:
+                res = rg.aplicar_tags(db, sesion, ids)
+            except sqlite3.Error:  # rollback ya hecho: se deja constancia en el informe
+                _, total, regs, _, filas, _ = self._cargar()
+                rg.escribir_informe_tags(db, filas, rg.resumen_tags(total, regs, filas, {"errores_sqlite": 1}))
+                raise
+            try:
+                _, total, regs, sesion2, filas, _ = self._cargar()
+                informe = rg.escribir_informe_tags(db, filas, rg.resumen_tags(total, regs, filas, res), res["backup"])
+            except Exception as e:  # el COMMIT ya se hizo: no decir que la DB no cambió
+                err = RuntimeError(f"Los tags SÍ se aplicaron ({res['asociaciones']} asociaciones, "
+                                   f"backup: {res['backup']}), pero falló el informe: {e}")
+                err.aplicado = True
+                raise err from e
+            return res, total, regs, sesion2, filas, informe
+        self._trabajar(trabajo, "aplicado")
+
+    def _sondear(self):
+        try:
+            while True:
+                msg = self.cola.get_nowait()
+                if msg[0] == "prog":
+                    self.barra.config(maximum=max(msg[2], 1), value=msg[1])
+                    self.lbl_estado.config(text=f"{msg[1]}/{msg[2]}  {msg[3]}")
+                    continue
+                self.ocupado = self.aplicando = False
+                if msg[0] == "error":
+                    self.lbl_estado.config(text="error")
+                    aviso = "" if getattr(msg[1], "aplicado", False) else \
+                        "\n\nSi fue al aplicar, la transacción se revirtió: la DB no se modificó."
+                    messagebox.showerror("Error", f"{msg[1]}{aviso}", parent=self)
+                else:
+                    tipo, (extra, self.total, self.regs, self.sesion, filas, informe) = msg
+                    self._mostrar(filas)
+                    if tipo == "analizado":
+                        self.lbl_estado.config(text=extra or "análisis terminado")
+                        (messagebox.showwarning if extra else messagebox.showinfo)(
+                            "Análisis", f"{extra or 'Análisis terminado'}.\n\nLa DB no se ha modificado.\nInforme: {informe[1]}", parent=self)
+                    elif tipo == "aplicado":
+                        omit = "".join(f"\n  id {i}: {m}" for i, m in list(extra["omitidos"].items())[:10])
+                        messagebox.showinfo("Aplicado", (
+                            f"Juegos actualizados: {extra['juegos_actualizados']}\nTags creados: {extra['tags_creados']}\n"
+                            f"Tags reutilizados: {extra['tags_reutilizados']}\nAsociaciones: {extra['asociaciones']}\n"
+                            f"Omitidos: {len(extra['omitidos'])}{omit}\n\nBackup: {extra['backup']}\nInforme: {informe[1]}"), parent=self)
+                self._botones()
+                return
+        except queue.Empty:
+            self.after(100, self._sondear)
+
+    def _mostrar(self, filas):
+        self.filas = {str(f["id"]): f for f in filas}
+        self.marcados &= {f["id"] for f in filas if f["seleccionable"]}
+        self.tabla.delete(*self.tabla.get_children())
+        for f in filas:
+            self.tabla.insert("", "end", iid=str(f["id"]), values=self._valores(f))
+        c = lambda fn: sum(1 for f in filas if fn(f))
+        self.lbl_cuentas.config(text=(
+            f"Ryuugames: {len(filas)}   Válidos: {c(lambda f: f['resultado'] != 'Excluido')}   "
+            f"Excluidos: {c(lambda f: f['resultado'] == 'Excluido')}   "
+            f"Encontradas: {c(lambda f: f['estado'] in ('verificada', 'sin_tags'))}   "
+            f"Sin tags: {c(lambda f: f['estado'] == 'sin_tags')}   Dudosas: {c(lambda f: f['estado'] == 'dudosa')}   "
+            f"Necesitan tags: {c(lambda f: f['seleccionable'])}   Actualizados: {c(lambda f: f['resultado'] == 'Actualizado')}"))
+
+    def _valores(self, f):
+        sel = "☑" if f["id"] in self.marcados else ("☐" if f["seleccionable"] else "—")
+        j = "; ".join
+        return [sel, f["codigo"], f["titulo"], f["url"], j(f["tags_web"]), j(f["existentes"]), j(f["nuevos"]),
+                f["estado"], f["resultado"]]
+
+    def _clic(self, ev):
+        if self.tabla.identify("region", ev.x, ev.y) == "cell" and self.tabla.identify_column(ev.x) == "#1":
+            self._alternar(self.tabla.identify_row(ev.y))
+
+    def _alternar(self, iid):
+        f = self.filas.get(iid)
+        if not f or not f["seleccionable"] or self.ocupado:
+            return
+        self.marcados ^= {f["id"]}
+        self.tabla.item(iid, values=self._valores(f))
+        self._botones()
+
+    def marcar_todas(self):
+        if not self.ocupado:
+            self.marcados = {f["id"] for f in self.filas.values() if f["seleccionable"]}
+            self._mostrar(list(self.filas.values()))
+            self._botones()
+
+    def desmarcar(self):
+        if not self.ocupado:
+            self.marcados.clear()
+            self._mostrar(list(self.filas.values()))
+            self._botones()
+
+    def _cerrar(self):
+        if self.aplicando:  # el backup o la transacción quedarían a medias
+            messagebox.showinfo("Salir", "Espera a que termine la aplicación de cambios.", parent=self)
+            return
+        self.cancel.set()
+        self.destroy()
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -201,6 +408,9 @@ class App(tk.Tk):
         self.btn_importar = ttk.Button(top, text="Importar desde URL…", state="disabled",
                                        command=lambda: ImportarURL(self))
         self.btn_importar.pack(side="left", padx=8)
+        self.btn_tags = ttk.Button(top, text="Sincronizar tags…", state="disabled",
+                                   command=lambda: SincronizarTags(self))
+        self.btn_tags.pack(side="left")
         self.lbl_db = ttk.Label(top, text="Ninguna base de datos seleccionada")
         self.lbl_db.pack(side="left", padx=8)
 
@@ -279,6 +489,7 @@ class App(tk.Tk):
         self._refrescar()
         self.btn_buscar.config(state="normal")
         self.btn_importar.config(state="normal")
+        self.btn_tags.config(state="normal")
 
     def _recargar(self):
         self.total, self.regs = rg.leer_candidatos(self.db)
@@ -369,6 +580,7 @@ class App(tk.Tk):
         self.trabajando = si
         self.btn_buscar.config(state="disabled" if si else "normal")
         self.btn_importar.config(state="disabled" if si or not self.db else "normal")
+        self.btn_tags.config(state="disabled" if si or not self.db else "normal")
         self.btn_cancelar.config(state="normal" if si else "disabled")
         self.btn_aplicar.config(state="disabled" if si or not self.marcados else "normal")
 

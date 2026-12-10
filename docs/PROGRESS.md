@@ -386,3 +386,36 @@ Rama `feature/ryuugames-metadata`. Herramienta independiente en `tools/ryuugames
 - Ejecución completa sobre `juegos.db` (unos 621 códigos, entre 40 y 60 minutos). La decide el usuario desde la GUI.
 - Sin probar en Nobara/Linux. Solo se usan la stdlib, Tkinter y Pillow.
 - Algunas descripciones unen líneas separadas por `<br>` sin puntuación, porque así vienen en el original.
+
+## Fase 11 — Sincronizar tags desde Ryuugames (2026-12-10, ADR-024)
+Rama `feature/ryuugames-tags`. Amplía `tools/ryuugames/`: no es un scraper nuevo; no toca `desktop/` ni el esquema.
+
+**Implementado** (en `ryuugames.py` + ventana `SincronizarTags`):
+- selección por `pagina='ryuugames'` y `clasificar_codigo`; los excluidos no hacen solicitudes;
+- búsqueda y validación reutilizadas, con `_embed=wp:term`;
+- extracción solo de `post_tag`, normalizada;
+- comparación con los tags locales y reutilización de los globales;
+- vista previa con selección: solo se pueden marcar los juegos verificados que tienen tags nuevos;
+- sesión reanudable separada;
+- aplicación aditiva con backup, revalidación bajo bloqueo y una sola transacción;
+- tope de 50 tags por juego;
+- informes CSV/TXT.
+
+### Evidencias ejecutadas
+| Verificación | Resultado |
+|---|---|
+| Inspección de publicaciones reales (API REST + HTML) | `post_tag` coincide exactamente con el bloque visible `TAGS` (`ul.td-tags`); las categorías son otra taxonomía. Probado en entradas de 2025 y 2026 |
+| `py -3.14 -m unittest discover -s tools/ryuugames` | **51 ok** (8 nuevos de tags), sin red y con DB sintética |
+| Extremo a extremo con red real sobre una **copia** (6 juegos: 2 con tags manuales, 1 excluido `RY-9498`, 3 al azar) | 5 verificados; 30 tags creados, 20 reutilizados (entre ellos `loli`, que ya existía) y 50 asociaciones. Se conservan los tags manuales, la tabla `juegos` queda idéntica y no se pierde ninguna asociación. Una segunda aplicación inserta 0. `integrity_check` y `foreign_key_check` ok; FTS encuentra `tags:RPGM` |
+| GUI instanciada sobre la copia | 1258 juegos de Ryuugames, 1004 válidos y 254 excluidos; sin análisis previo no hay nada seleccionable |
+| Hash de `juegos.db` | sin cambios |
+
+**Auditorías Haiku (solo lectura):**
+- *Diseño:* sin bloqueos. Se incorporaron dos puntos: descartar nombres con `\0` y contar los tags existentes en el tope de 50.
+- *Implementación:* un defecto corregido. Si el informe fallaba después del COMMIT, la GUI decía que la DB no se había modificado.
+- *Revisión de Opus:* corregidos el contador «con código válido», que incluía los excluidos, y el informe ante un error de SQLite. La ventana pasa a ser modal para no duplicar el ritmo de solicitudes. El `ROLLBACK` ya no oculta el error original cuando SQLite revirtió sola, en las tres transacciones del módulo.
+
+### Pendientes
+- Ejecución completa sobre `juegos.db`: unos 1004 códigos, alrededor de 50–60 minutos con 3 s de intervalo. La decide el usuario desde la GUI.
+- El análisis completo y «Aplicar» no se probaron con clics en la ventana real; sí con el núcleo y con la ventana instanciada.
+- Los nombres de círculos o desarrolladores (p. ej. `Shinshi of Shinshi`) son `post_tag` en Ryuugames y se importan como tags. El usuario puede desmarcar esos juegos, pero no tags sueltos.
