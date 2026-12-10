@@ -97,6 +97,7 @@ La lista completa está en la app (**`?`** o **F1**). Resumen:
 | Ctrl+K / Ctrl+Shift+P | Abrir la paleta de comandos | Global |
 | / | Ir al buscador | Global (no al escribir) |
 | Ctrl+N | Nuevo juego | Global |
+| Ctrl+I | Importar desde Ryuugames (URL) | Global |
 | Ctrl+1 / Ctrl+2 | Vista lista / galería | Global |
 | ? / F1 | Mostrar los atajos | Global |
 | Ctrl+S | Guardar el formulario | Formulario |

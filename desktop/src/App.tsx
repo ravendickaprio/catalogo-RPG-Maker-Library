@@ -271,6 +271,10 @@ export default function App() {
           e.preventDefault();
           startCreate();
           break;
+        case "import-web":
+          e.preventDefault();
+          setRyuuOpen(true);
+          break;
         case "view-list":
           e.preventDefault();
           setView("list");
@@ -418,7 +422,7 @@ export default function App() {
         <ToolsMenu
           items={[
             { id: "import", label: "Importar…", title: "Importar juegos desde una carpeta", run: () => setImportOpen(true) },
-            { id: "ryuugames", label: "Importar desde Ryuugames (URL)", title: "Agregar un juego desde la URL de su publicación (consulta ryuugames.com)", run: () => setRyuuOpen(true) },
+            { id: "ryuugames", label: "Importar desde Ryuugames (URL)", title: "Agregar un juego desde la URL de su publicación (consulta ryuugames.com) — Ctrl+I", run: () => setRyuuOpen(true) },
             { id: "export", label: "Exportar biblioteca…", title: "Guardar los datos en CSV o JSON", run: () => setExportOpen(true) },
             { id: "passwords", label: "Contraseñas por página", title: "Contraseñas de descompresión de cada página", run: () => setPasswordsOpen(true) },
             { id: "maintenance", label: "Mantenimiento", title: "Detectar y corregir problemas de la biblioteca", run: () => setMaintOpen(true) },
