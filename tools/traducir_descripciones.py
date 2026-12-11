@@ -48,6 +48,43 @@ def crear_copia(origen, destino):
         src.close()
 
 
+class LimiteSolicitudesError(RuntimeError):
+    """El proveedor está limitando temporalmente las solicitudes."""
+
+
+def traducir_con_reintentos(traducir, texto, intentos, espera_inicial):
+    """Reintenta errores temporales y aplica backoff exponencial ante rate limit."""
+    ultimo_error = None
+    for intento in range(intentos + 1):
+        try:
+            return traducir(texto)
+        except Exception as exc:
+            ultimo_error = exc
+            mensaje = str(exc).lower()
+            limite = any(x in mensaje for x in (
+                "too many requests", "429", "rate limit", "quota",
+                "resource exhausted", "too many request"
+            ))
+            temporal = limite or any(x in mensaje for x in (
+                "503", "502", "504", "timeout", "timed out",
+                "connection reset", "temporarily unavailable"
+            ))
+            if not temporal or intento >= intentos:
+                if limite:
+                    raise LimiteSolicitudesError(
+                        f"El proveedor sigue limitando las peticiones tras "
+                        f"{intentos + 1} intentos. Espera un tiempo y vuelve a "
+                        f"ejecutar el script; las traducciones completadas se conservaron. "
+                        f"Detalle: {exc}"
+                    ) from exc
+                raise
+            espera = espera_inicial * (2 ** intento)
+            tipo = "límite de solicitudes" if limite else "error temporal"
+            print(f"  {tipo}; reintento {intento + 1}/{intentos} en {espera:.0f} s...")
+            time.sleep(espera)
+    raise ultimo_error
+
+
 def crear_traductor(proveedor, api_url, api_key):
     if proveedor == "google":
         try:
@@ -134,9 +171,10 @@ def ejecutar(args):
 
         proveedor, traducir = crear_traductor(args.provider, args.api_url, args.api_key)
         errores = 0
+        detenida_por_limite = False
         for i, (juego_id, original, digest) in enumerate(pendientes, 1):
             try:
-                resultado = traducir(original)
+                resultado = traducir_con_reintentos(\n                    traducir, original, args.retries, args.backoff\n                )
                 if not resultado or not resultado.strip():
                     raise RuntimeError("Traducción vacía.")
                 resultado = resultado.strip()
@@ -154,14 +192,22 @@ def ejecutar(args):
                             traducido_en=CURRENT_TIMESTAMP
                     """, (juego_id, digest, resultado, proveedor))
                 print(f"[{i}/{len(pendientes)}] ID {juego_id}: traducido")
+            except LimiteSolicitudesError as exc:
+                errores += 1
+                detenida_por_limite = True
+                print(f"[{i}/{len(pendientes)}] ID {juego_id}: {exc}", file=sys.stderr)
+                print("Se detiene el lote para no seguir enviando peticiones bloqueadas.", file=sys.stderr)
+                break
             except Exception as exc:
                 errores += 1
-                print(f"[{i}/{len(pendientes)}] ID {juego_id}: ERROR: {exc}",
-                      file=sys.stderr)
+                print(f"[{i}/{len(pendientes)}] ID {juego_id}: ERROR: {exc}",\n                      file=sys.stderr)
             if i < len(pendientes) and args.delay:
                 time.sleep(args.delay)
 
-        print(f"Finalizado. Correctas: {len(pendientes)-errores}; errores: {errores}.")
+        procesadas = i if pendientes else 0
+        print(f"Finalizado. Correctas: {procesadas-errores}; errores: {errores}.")
+        if detenida_por_limite:
+            print("Vuelve a ejecutar el mismo comando más tarde para continuar; no se repetirán las traducciones guardadas.")
         print(f"Base traducida: {destino}")
         return 1 if errores else 0
     finally:
@@ -178,12 +224,14 @@ def main():
     parser.add_argument("--api-url", default="https://libretranslate.com")
     parser.add_argument("--api-key", default=os.environ.get("LIBRETRANSLATE_API_KEY"))
     parser.add_argument("--limit", type=int, default=0, help="Máximo por ejecución; 0 = todos.")
-    parser.add_argument("--delay", type=float, default=1.0)
+    parser.add_argument("--delay", type=float, default=3.0,\n                        help="Pausa entre solicitudes (default: 3 segundos).")
+    parser.add_argument("--retries", type=int, default=5,\n                        help="Reintentos ante errores temporales (default: 5).")
+    parser.add_argument("--backoff", type=float, default=15.0,\n                        help="Espera inicial para reintentos; se duplica en cada intento.")
     parser.add_argument("--overwrite", action="store_true", help="Volver a traducir.")
     parser.add_argument("--dry-run", action="store_true", help="Solo contar pendientes.")
     args = parser.parse_args()
-    if args.limit < 0 or args.delay < 0:
-        parser.error("--limit y --delay no pueden ser negativos.")
+    if args.limit < 0 or args.delay < 0 or args.retries < 0 or args.backoff < 0:
+        parser.error("--limit, --delay, --retries y --backoff no pueden ser negativos.")
     try:
         return ejecutar(args)
     except KeyboardInterrupt:
