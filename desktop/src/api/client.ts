@@ -19,6 +19,11 @@ import type {
   BackupCheck,
   RestoreResult,
   RyuugamesPreview,
+  OtomiAddResult,
+  OtomiPreview,
+  OtomiProgress,
+  OtomiRow,
+  OtomiScan,
   ExportFormat,
   ExportResult,
   Cover,
@@ -148,3 +153,18 @@ export const getDashboard = () => call<Dashboard>("get_dashboard");
 export const ryuugamesAnalyze = (url: string) => call<RyuugamesPreview>("ryuugames_analyze", { url });
 export const ryuugamesAdd = (token: number, confirmTitle: boolean, idioma: string, tipo: string) =>
   call<GameDetail>("ryuugames_add", { token, confirmTitle, idioma, tipo });
+
+// Otomi Games: la red solo se usa en otomiLookup, por acción explícita del usuario.
+export const otomiScan = (root: string, onProgress: (p: ScanProgress) => void) => {
+  const channel = new Channel<ScanProgress>();
+  channel.onmessage = onProgress;
+  return call<OtomiScan>("otomi_scan", { root, onProgress: channel });
+};
+export const otomiLookup = (codes: string[], refresh: boolean, onProgress: (p: OtomiProgress) => void) => {
+  const channel = new Channel<OtomiProgress>();
+  channel.onmessage = onProgress;
+  return call<OtomiRow[]>("otomi_lookup", { codes, refresh, onProgress: channel });
+};
+export const otomiCancel = () => call<null>("otomi_cancel");
+export const otomiPreview = (code: string) => call<OtomiPreview>("otomi_preview", { code });
+export const otomiAdd = (codes: string[], confirmed: string[]) => call<OtomiAddResult[]>("otomi_add", { codes, confirmed });

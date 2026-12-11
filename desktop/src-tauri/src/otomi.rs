@@ -230,6 +230,11 @@ pub struct Lookup {
     pub bloqueado: bool,
 }
 
+/// GET de Otomi: sin seguir redirecciones, así nunca se sale del host ya validado.
+pub fn http_get(url: &str, max: u64) -> Result<Vec<u8>, AppError> {
+    crate::ryuugames::get_with(url, max, false)
+}
+
 // shortcut: http_get informa el bloqueo solo como texto; se detecta por él mientras no haya un tipo de error propio
 fn es_bloqueo(e: &AppError) -> bool {
     e.to_string().contains("bloqueó la solicitud")
@@ -263,6 +268,10 @@ fn descripcion(html: &str) -> Option<String> {
         .captures(html)?
         .get(1)?
         .as_str();
+    // el panel termina en el primer </div>: si dentro hay otro <div>, el texto pudo quedar cortado
+    if panel.contains("<div") {
+        return Some(String::new());
+    }
     // la lista final (Title, Developer…) son metadatos, no descripción
     let panel = panel.split("<ul").next().unwrap_or(panel);
     let t = rx!(r"(?i)<br\s*/?>").replace_all(panel, "\n");
@@ -276,8 +285,10 @@ fn descripcion(html: &str) -> Option<String> {
 fn url_propia(raw: &str) -> Option<url::Url> {
     let u = url::Url::parse(raw).ok()?;
     let host = u.host_str()?;
-    (u.scheme() == "https" && (host == "otomi-games.com" || host.ends_with(".otomi-games.com")))
-        .then_some(u)
+    (u.scheme() == "https"
+        && u.port().is_none()
+        && (host == "otomi-games.com" || host.ends_with(".otomi-games.com")))
+    .then_some(u)
 }
 
 pub fn lookup(
@@ -390,6 +401,9 @@ fn analizar(
         }
     );
     match descripcion(post["content"]["rendered"].as_str().unwrap_or("")) {
+        Some(d) if d.is_empty() => l
+            .avisos
+            .push("estructura no reconocida: la descripción está vacía o anidada; revísala".into()),
         Some(d) => l.descripcion = d,
         None => l
             .avisos
@@ -1016,7 +1030,7 @@ mod tests {
     #[ignore = "red"]
     fn en_vivo() {
         for (code, rj) in [("GQVEG85NA", "RJ01492091"), ("1V8YOMZRC", "RJ01435532")] {
-            let l = lookup(code, crate::ryuugames::http_get, |_| Ok(DupInfo::default()));
+            let l = lookup(code, http_get, |_| Ok(DupInfo::default()));
             assert_eq!((l.estado, l.rj.as_str()), ("encontrado", rj), "{l:?}");
             assert!(
                 l.cover.is_some() && !l.descripcion.is_empty(),
@@ -1030,9 +1044,7 @@ mod tests {
                 l.avisos
             );
         }
-        let l = lookup("1V8Y0MZRC", crate::ryuugames::http_get, |_| {
-            Ok(DupInfo::default())
-        });
+        let l = lookup("1V8Y0MZRC", http_get, |_| Ok(DupInfo::default()));
         assert_eq!(l.estado, "no_encontrado");
     }
 }

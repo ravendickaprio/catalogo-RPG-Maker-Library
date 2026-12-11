@@ -1131,7 +1131,7 @@ pub async fn otomi_lookup(
             cancel,
             otomi::GAME_PAUSE,
             |c| {
-                otomi::lookup(c, ryuugames::http_get, |l| {
+                otomi::lookup(c, otomi::http_get, |l| {
                     otomi::check_dups(&*ready.lock_conn()?, l)
                 })
             },
@@ -1191,20 +1191,26 @@ pub async fn otomi_add(
     codes: Vec<String>,
     confirmed: Vec<String>,
 ) -> Result<Vec<otomi::OtomiAddResult>, AppError> {
-    let map = state.otomi.clone();
-    let codes = otomi_codes(&map, codes)?;
+    let map = &state.otomi;
+    let codes = otomi_codes(map, codes)?;
     let confirmed: Vec<String> = confirmed.iter().map(|c| c.to_ascii_uppercase()).collect();
-    run_write(&state, move |c| {
-        let mut out = Vec::new();
-        for code in codes {
-            let (l, ruta) = {
-                let m = otomi_map(&map)?;
-                let e = &m[&code];
-                (
-                    e.lookup.clone(),
-                    e.paths.first().cloned().unwrap_or_default(),
-                )
-            };
+    // copia previa: el estado de Otomi nunca se bloquea mientras se tiene la DB (y un nuevo escaneo
+    // puede haber quitado códigos entre medias)
+    let items: Vec<(String, Option<otomi::Lookup>, String)> = {
+        let m = otomi_map(map)?;
+        codes
+            .into_iter()
+            .map(|c| {
+                let e = m.get(&c);
+                let l = e.and_then(|e| e.lookup.clone());
+                let ruta = e.and_then(|e| e.paths.first().cloned()).unwrap_or_default();
+                (c, l, ruta)
+            })
+            .collect()
+    };
+    let (out, hechos) = run_write(&state, move |c| {
+        let (mut out, mut hechos) = (Vec::new(), Vec::new());
+        for (code, l, ruta) in items {
             let ok = confirmed.contains(&code);
             let r = match l {
                 Some(l) if l.estado == "encontrado" && (l.confirmar.is_empty() || ok) => {
@@ -1226,9 +1232,7 @@ pub async fn otomi_add(
                     l.estado = "duplicado";
                     l.duplicado_por = Some(format!("importado ahora: id {id}"));
                     l.cover = None;
-                    if let Some(e) = otomi_map(&map)?.get_mut(&code) {
-                        e.lookup = Some(l);
-                    }
+                    hechos.push((code.clone(), l));
                     otomi::OtomiAddResult {
                         code,
                         ok: true,
@@ -1244,7 +1248,14 @@ pub async fn otomi_add(
                 },
             });
         }
-        Ok(out)
+        Ok((out, hechos))
     })
-    .await
+    .await?;
+    let mut m = otomi_map(&state.otomi)?;
+    for (code, l) in hechos {
+        if let Some(e) = m.get_mut(&code) {
+            e.lookup = Some(l);
+        }
+    }
+    Ok(out)
 }
