@@ -466,3 +466,33 @@ Rama `feature/ryuugames-tags`. Amplía `ryuugames.rs` (ADR-023); no cambia el es
 - No se ejecutó la búsqueda por título sobre los 279 juegos ni se aplicaron tags a la DB real (acción del usuario).
 - No se probó con clics en la ventana real compilada.
 - La herramienta Python `ImportarURL` no infiere idioma/tipo ni importa sin código.
+
+## Fase 14 — Importar Otomi Games desde una carpeta local (2026-12-11, ADR-027)
+Rama `feature/otomi-games-import`, creada desde `main` (3cf6ea7).
+
+### Equipo
+Haiku auditó el repositorio en solo lectura y después el backend (8 hallazgos). Opus investigó el sitio, diseñó la solución y revisó el código. Sonnet implementó el backend (`otomi.rs` y los comandos) y la ventana (`OtomiDialog.tsx`). Opus corrigió los hallazgos: redirecciones fuera del host, pánico y bloqueo anidado en `otomi_add`, puerto en la URL, código prefijo de otro en `ruta`, error de la DB ocultado y descripción anidada.
+
+### Archivos
+- Nuevos: `desktop/src-tauri/src/otomi.rs`, `desktop/src/components/OtomiDialog.tsx` y `desktop/src/__tests__/otomi.test.tsx`.
+- Modificados:
+  - `commands.rs` y `lib.rs`: comandos `otomi_*`.
+  - `importer.rs`: `scan_tree_by`.
+  - `ryuugames.rs`: `get_with` y `unescape` con visibilidad `pub(crate)`; su comportamiento no cambia.
+  - `App.tsx`, `api/client.ts` y `api/types.ts`.
+  - `docs/MANUAL.md` (§7 bis) y `docs/DECISIONS.md`.
+
+### Evidencias ejecutadas
+| Verificación | Resultado |
+|---|---|
+| `cargo clippy --all-targets -- -D warnings` | 0 avisos |
+| `cargo test` (todo, incluido Ryuugames) | lib 63 ok (5 ignorados, de red); integración 14+3+12+7+31+26+24 ok |
+| `cargo test otomi::tests::en_vivo -- --ignored` (red real) | `GQVEG85NA` → RJ01492091 y `1V8YOMZRC` → RJ01435532, con título, descripción y portada; `1V8Y0MZRC` (con cero) → no encontrado |
+| `npx tsc --noEmit` / `npx vitest run` | ok / 168 ok (26 archivos) |
+| Ventana real compilada (`tauri build --no-bundle`), copia de `juegos.db` y carpeta sintética con archivos vacíos, por CDP | Análisis: 2 códigos, 1 repetido, 1 nombre inválido. Búsqueda: los 2 encontrados. `GQVEG85NA` pide confirmación porque ya existe `RY-RJ01492091`. Importado 1: `OT-RJ01435532`, Otome/Japonés/Otro/Sin empezar, tag `otomi`, ruta, portada de 21 KB, FTS indexado, `integrity_check` ok, backup creado. Al volver a analizar sale «1 ya en la biblioteca» |
+
+### Pendientes y riesgos
+- No se probó con la carpeta real `Otome` del usuario ni con cientos de consultas reales: falta confirmar que el sitio no limita un lote largo.
+- No hay sesión reanudable en disco: si se cierra la app, las consultas se repiten.
+- La tabla no está virtualizada (va bien con cientos de filas).
+- Si Otomi cambia su plantilla, se avisa con «estructura no reconocida»; no hay datos silenciosamente vacíos.
