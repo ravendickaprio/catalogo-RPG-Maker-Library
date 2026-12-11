@@ -386,3 +386,83 @@ Rama `feature/ryuugames-metadata`. Herramienta independiente en `tools/ryuugames
 - Ejecución completa sobre `juegos.db` (unos 621 códigos, entre 40 y 60 minutos). La decide el usuario desde la GUI.
 - Sin probar en Nobara/Linux. Solo se usan la stdlib, Tkinter y Pillow.
 - Algunas descripciones unen líneas separadas por `<br>` sin puntuación, porque así vienen en el original.
+
+## Fase 11 — Sincronizar tags desde Ryuugames (2026-12-10, ADR-024)
+Rama `feature/ryuugames-tags`. Amplía `tools/ryuugames/`: no es un scraper nuevo; no toca `desktop/` ni el esquema.
+
+**Implementado** (en `ryuugames.py` + ventana `SincronizarTags`):
+- selección por `pagina='ryuugames'` y `clasificar_codigo`; los excluidos no hacen solicitudes;
+- búsqueda y validación reutilizadas, con `_embed=wp:term`;
+- extracción solo de `post_tag`, normalizada;
+- comparación con los tags locales y reutilización de los globales;
+- vista previa con selección: solo se pueden marcar los juegos verificados que tienen tags nuevos;
+- sesión reanudable separada;
+- aplicación aditiva con backup, revalidación bajo bloqueo y una sola transacción;
+- tope de 50 tags por juego;
+- informes CSV/TXT.
+
+### Evidencias ejecutadas
+| Verificación | Resultado |
+|---|---|
+| Inspección de publicaciones reales (API REST + HTML) | `post_tag` coincide exactamente con el bloque visible `TAGS` (`ul.td-tags`); las categorías son otra taxonomía. Probado en entradas de 2025 y 2026 |
+| `py -3.14 -m unittest discover -s tools/ryuugames` | **51 ok** (8 nuevos de tags), sin red y con DB sintética |
+| Extremo a extremo con red real sobre una **copia** (6 juegos: 2 con tags manuales, 1 excluido `RY-9498`, 3 al azar) | 5 verificados; 30 tags creados, 20 reutilizados (entre ellos `loli`, que ya existía) y 50 asociaciones. Se conservan los tags manuales, la tabla `juegos` queda idéntica y no se pierde ninguna asociación. Una segunda aplicación inserta 0. `integrity_check` y `foreign_key_check` ok; FTS encuentra `tags:RPGM` |
+| GUI instanciada sobre la copia | 1258 juegos de Ryuugames, 1004 válidos y 254 excluidos; sin análisis previo no hay nada seleccionable |
+| Hash de `juegos.db` | sin cambios |
+
+**Auditorías Haiku (solo lectura):**
+- *Diseño:* sin bloqueos. Se incorporaron dos puntos: descartar nombres con `\0` y contar los tags existentes en el tope de 50.
+- *Implementación:* un defecto corregido. Si el informe fallaba después del COMMIT, la GUI decía que la DB no se había modificado.
+- *Revisión de Opus:* corregidos el contador «con código válido», que incluía los excluidos, y el informe ante un error de SQLite. La ventana pasa a ser modal para no duplicar el ritmo de solicitudes. El `ROLLBACK` ya no oculta el error original cuando SQLite revirtió sola, en las tres transacciones del módulo.
+
+### Pendientes
+- Ejecución completa sobre `juegos.db`: unos 1004 códigos, alrededor de 50–60 minutos con 3 s de intervalo. La decide el usuario desde la GUI.
+- El análisis completo y «Aplicar» no se probaron con clics en la ventana real; sí con el núcleo y con la ventana instanciada.
+- Los nombres de círculos o desarrolladores (p. ej. `Shinshi of Shinshi`) son `post_tag` en Ryuugames y se importan como tags. El usuario puede desmarcar esos juegos, pero no tags sueltos.
+
+## Fase 12 — Tags en la importación por URL de escritorio e idioma «Inglés» (2026-12-10, ADR-025)
+Rama `feature/ryuugames-tags`. Amplía `ryuugames.rs` (ADR-023); no cambia el esquema ni los datos existentes.
+
+**Implementado:**
+- `extraer_tags`: las reglas de ADR-024 llevadas a Rust;
+- `clasificar_tags`: con la misma clave normalizada y la grafía de la biblioteca;
+- el análisis pide `wp:featuredmedia,wp:term` en una sola solicitud;
+- la vista previa muestra los tags encontrados, los que ya existen y los nuevos, y un aviso si no se pudieron leer;
+- el alta guarda el juego y sus tags en la misma transacción, con `write::save_tags`;
+- selector de idioma en el diálogo, que empieza en «Inglés»;
+- el formulario de juego nuevo también propone «Inglés».
+
+### Evidencias ejecutadas
+| Verificación | Resultado |
+|---|---|
+| `cargo test` | todos los objetivos en verde: 50 de la librería, entre ellos los nuevos de reglas de tags, tags del legacy con doble espacio o NFD, duplicado sin escrituras, rollback por trigger e idioma guardado |
+| `cargo clippy --all-targets` | 0 avisos |
+| `npx tsc --noEmit` / `npx vitest run` | ok / 157 ok |
+| `cargo test en_vivo_tags -- --ignored` (red real, DB en memoria) | 10 tags reales y ninguna categoría; `adventure` existente reutilizado; 9 nuevos; idioma «Inglés» |
+| `py -3.14 -m unittest discover -s tools/ryuugames` | 51 ok (módulo de sincronización intacto) |
+
+**Revisión de Opus:** la comparación con la biblioteca usaba solo `NOCASE`, que no ignora espacios ni forma Unicode. Un tag del legacy con doble espacio se habría duplicado; se corrigió con la clave normalizada. Además, los dos NUL literales de `ryuugames.rs` se cambiaron por `'\0'`, de modo que git vuelve a tratar el archivo como texto.
+
+**Auditoría Haiku:** confirma el duplicado sin escrituras, el rollback, la red fuera del candado, el contrato Tauri y que el idioma elegido se conserva al volver a analizar. Dos de sus hallazgos eran falsos positivos: confundió el NUL literal con un espacio, y los tests lo desmienten. El tercero se descartó: si no se puede leer la tabla `tags`, la DB está dañada y la consulta de duplicados también fallaría.
+
+### Pendientes
+- No se probó con clics en la ventana real de la app compilada.
+- La importación por URL de la herramienta Python (`ImportarURL`) sigue sin tags y con el idioma por defecto del esquema («Español»).
+
+## Fase 13 — Buscador de etiquetas, idioma/tipo por tags, importación sin código y búsqueda por título (2026-12-10, ADR-026)
+**Implementado:** buscador y `Favorito` fijado en la barra lateral; inferencia de idioma/tipo en la vista previa de la importación por URL; importación sin código con duplicados por título (idéntico bloquea, parecido confirma); portada AVIF no bloquea; estrategia por título en la sincronización de tags de Python (Sonnet; revisada por Opus).
+
+### Evidencias ejecutadas
+| Verificación | Resultado |
+|---|---|
+| Inventario de tags (DB real en solo lectura) | informe en `recuperacion_ryuugames/inventario_tags_20261210.{md,csv}` (no versionado); cifras confirmadas por Haiku con consultas propias |
+| `cargo test --all-targets` / `cargo clippy --all-targets` | verde / 0 avisos |
+| `npx tsc --noEmit` / `npx vitest run` | ok / 163 ok |
+| `cargo test en_vivo_sin_codigo -- --ignored` (red real, DB en memoria) | URL de ejemplo del usuario: 12 tags, idioma «Inglés», código vacío, portada AVIF → sin imagen con aviso |
+| `py -3.14 -m unittest test_ryuugames` | 56 ok |
+| Muestra en vivo por título (10 juegos al azar sin tags, copia de la DB, sin aplicar) | 5 verificadas, 3 dudosas, 2 no encontradas |
+
+### Pendientes
+- No se ejecutó la búsqueda por título sobre los 279 juegos ni se aplicaron tags a la DB real (acción del usuario).
+- No se probó con clics en la ventana real compilada.
+- La herramienta Python `ImportarURL` no infiere idioma/tipo ni importa sin código.

@@ -4,6 +4,7 @@ export type ShortcutId =
   | "palette"
   | "focus-search"
   | "new-game"
+  | "import-web"
   | "view-list"
   | "view-gallery"
   | "help"
@@ -37,6 +38,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "palette", scope: "Global", description: "Abrir la paleta de comandos", combos: [{ key: "k", mod: true }, { key: "p", mod: true, shift: true }] },
   { id: "focus-search", scope: "Global", description: "Ir al buscador", combos: [{ key: "/", notTyping: true }] },
   { id: "new-game", scope: "Global", description: "Nuevo juego", combos: [{ key: "n", mod: true, shift: false }] },
+  { id: "import-web", scope: "Global", description: "Importar desde Ryuugames (URL)", combos: [{ key: "i", mod: true, shift: false }] },
   { id: "view-list", scope: "Global", description: "Vista lista", combos: [{ key: "1", mod: true }] },
   { id: "view-gallery", scope: "Global", description: "Vista galería", combos: [{ key: "2", mod: true }] },
   { id: "help", scope: "Global", description: "Mostrar los atajos de teclado", combos: [{ key: "?", notTyping: true }, { key: "F1" }] },

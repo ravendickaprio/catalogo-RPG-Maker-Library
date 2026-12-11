@@ -129,6 +129,9 @@ button[aria-pressed="true"]:hover:not(:disabled) { background-color: var(--accen
 .side-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .side-scrim { display: none; }
+.side-search { width: calc(100% - 12px); margin: 4px 6px; }
+.side-pinned { border-bottom: 1px solid var(--border); padding-bottom: 4px; margin-bottom: 2px; }
+.side-empty { color: var(--muted); font-size: .85rem; margin: 6px 8px; }
 /* Cards: halo only in the top-left corner (radius 110px < CARD_MIN_W 170px, so it never reaches the
    top-right corner or the centre). Hover animates only transform/opacity/shadow: no layout, no re-render. */
 .card { position: relative; isolation: isolate; display: flex; flex-direction: column; flex: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); overflow: hidden; cursor: pointer; transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; }

@@ -6,6 +6,8 @@ import { RequestSequencer } from "../lib/requestSequencer";
 
 interface Props {
   readOnly: boolean;
+  idiomas: string[];
+  tipos: string[];
   onClose: () => void;
   onAdded: (game: GameDetail) => void;
 }
@@ -22,7 +24,40 @@ function Dups({ rows }: { rows: DupRow[] }) {
   );
 }
 
-export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
+function TagList({ label, tags }: { label: string; tags: string[] }) {
+  if (!tags.length) return null;
+  return (
+    <>
+      <p className="cell-muted">
+        {label} ({tags.length})
+      </p>
+      <ul className="tags" aria-label={label}>
+        {tags.map((t) => (
+          <li key={t}>{t}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** Select whose list always contains the current value (it may not exist in the library yet). */
+function Choice({ id, label, value, options, hint, onChange }: { id: string; label: string; value: string; options: string[]; hint: string; onChange: (v: string) => void }) {
+  return (
+    <div className="form-row">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        {(options.includes(value) ? options : [value, ...options]).map((o) => (
+          <option key={o} value={o}>
+            {o}
+          </option>
+        ))}
+      </select>
+      <span className="cell-muted">{hint}</span>
+    </div>
+  );
+}
+
+export default function RyuugamesDialog({ readOnly, idiomas, tipos, onClose, onAdded }: Props) {
   const uid = useId();
   const { ref, onKeyDown } = useDialog(onClose, "input");
   const [url, setUrl] = useState("");
@@ -30,6 +65,9 @@ export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
+  // propuestos por los tags al analizar; el usuario puede cambiarlos antes de agregar
+  const [idioma, setIdioma] = useState("Inglés");
+  const [tipo, setTipo] = useState("RPG");
   const seq = useRef(new RequestSequencer());
 
   const reset = (v: string) => {
@@ -52,6 +90,8 @@ export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
       (p) => {
         if (!seq.current.isLatest(t)) return;
         setPreview(p);
+        setIdioma(p.idiomaInferido ?? "Inglés");
+        setTipo(p.tipoInferido ?? "RPG");
         setBusy(false);
       },
       (e) => {
@@ -67,7 +107,7 @@ export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
     const t = seq.current.next();
     setBusy(true);
     setError(null);
-    ryuugamesAdd(preview.token, confirmed).then(
+    ryuugamesAdd(preview.token, confirmed, idioma, tipo).then(
       onAdded, // aunque se editara la URL mientras tanto: la fila ya se agregó y hay que refrescar
       (e) => {
         if (!seq.current.isLatest(t)) return;
@@ -77,8 +117,12 @@ export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
     );
   };
 
-  const exists = !!preview && preview.porCodigo.length > 0;
-  const similar = !!preview && !exists && preview.porTitulo.length > 0;
+  const pending = !!preview && !preview.codigo;
+  // sin código, un título idéntico es el mismo juego; uno parecido pide confirmación
+  const sameRows = !preview ? [] : preview.porCodigo.length || !pending ? preview.porCodigo : preview.porTitulo;
+  const similarRows = !preview ? [] : pending ? preview.parecidos : preview.porTitulo;
+  const exists = sameRows.length > 0;
+  const similar = !exists && similarRows.length > 0;
   const canAdd = !!preview && !busy && !readOnly && !exists && (!similar || confirmed);
 
   return (
@@ -129,24 +173,51 @@ export default function RyuugamesDialog({ readOnly, onClose, onAdded }: Props) {
             </div>
             <div className="suggest-info">
               <h3 className="suggest-game-title">{preview.titulo}</h3>
-              <p className="cell-muted">
-                Identificador ({preview.fuente}): {preview.identificador}. Se guardará con el código {preview.codigo}.
-              </p>
+              {pending ? (
+                <p className="note">
+                  Código pendiente: la publicación no tiene código RJ ni enlace de Steam. Se agregará sin código; asígnalo después a mano.
+                </p>
+              ) : (
+                <p className="cell-muted">
+                  Código identificado ({preview.fuente}): {preview.identificador}. Se guardará con el código {preview.codigo}.
+                </p>
+              )}
               {preview.avisoImagen && <p className="note">{preview.avisoImagen}</p>}
               <p className="description scroll">{preview.descripcion}</p>
+              <Choice
+                id={`${uid}-i`}
+                label="Idioma"
+                value={idioma}
+                options={idiomas}
+                onChange={setIdioma}
+                hint={preview.idiomaInferido ? `Inferido: ${preview.idiomaInferido} (${preview.idiomaInferido === "Inglés" ? "tag de inglés" : "sin tag de inglés"})` : "No inferido (tags ilegibles): valor por defecto"}
+              />
+              <Choice
+                id={`${uid}-g`}
+                label="Tipo"
+                value={tipo}
+                options={tipos}
+                onChange={setTipo}
+                hint={preview.tipoInferido ? `Inferido por tags: ${preview.tipoInferido}` : "Sin tag de tipo (RPGM, VN…): valor por defecto"}
+              />
+              <h4>Tags</h4>
+              {preview.avisoTags && <p className="note">{preview.avisoTags}</p>}
+              {preview.tagsEncontrados.length === 0 && !preview.avisoTags && <p className="cell-muted">Sin tags en la publicación</p>}
+              <TagList label="Ya existen en la biblioteca" tags={preview.tagsExistentes} />
+              <TagList label="Nuevos" tags={preview.tagsNuevos} />
             </div>
           </div>
         )}
         {exists && preview && (
           <div className="error-text" role="alert">
             <strong>Este juego ya existe en tu biblioteca</strong>
-            <Dups rows={preview.porCodigo} />
+            <Dups rows={sameRows} />
           </div>
         )}
         {similar && preview && (
           <div className="warn" role="alert">
-            <strong>Hay juegos con el mismo título</strong>
-            <Dups rows={preview.porTitulo} />
+            <strong>{pending ? "Posibles duplicados (títulos parecidos)" : "Hay juegos con el mismo título"}</strong>
+            <Dups rows={similarRows} />
             <label className="check">
               <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> Confirmo que es un juego distinto
             </label>

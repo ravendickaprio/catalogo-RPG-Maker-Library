@@ -970,9 +970,12 @@ pub async fn ryuugames_analyze(
     // el token se reserva antes: solo la última solicitud queda guardada (como el RequestSequencer del diálogo)
     let token = state.ryuugames_token.fetch_add(1, Ordering::SeqCst) + 1;
     let a = tauri::async_runtime::spawn_blocking(move || {
-        ryuugames::analyze(&url, ryuugames::http_get, |id: &str, t: &str| {
+        let mut a = ryuugames::analyze(&url, ryuugames::http_get, |id: &str, t: &str| {
             ryuugames::find_dups(&*ready.lock_conn()?, id, t)
-        })
+        })?;
+        (a.tags_existentes, a.tags_nuevos) =
+            ryuugames::clasificar_tags(&*ready.lock_conn()?, &a.tags)?;
+        Ok::<_, AppError>(a)
     })
     .await
     .map_err(|e| AppError::Database(format!("Tarea interrumpida: {e}")))??;
@@ -990,6 +993,8 @@ pub async fn ryuugames_add(
     state: State<'_, AppState>,
     token: u64,
     confirm_title: bool,
+    idioma: String,
+    tipo: String,
 ) -> Result<GameDetail, AppError> {
     let stored = state.ryuugames.lock().ok().and_then(|s| s.clone());
     let a = match stored {
@@ -1000,7 +1005,10 @@ pub async fn ryuugames_add(
             ))
         }
     };
-    let g = run_write(&state, move |c| ryuugames::insert(c, &a, confirm_title)).await?;
+    let g = run_write(&state, move |c| {
+        ryuugames::insert(c, &a, confirm_title, &idioma, &tipo)
+    })
+    .await?;
     if let Ok(mut s) = state.ryuugames.lock() {
         *s = None;
     }

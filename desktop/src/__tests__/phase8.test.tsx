@@ -361,6 +361,13 @@ describe("Revisión por tandas", () => {
     expect(document.activeElement).toBe(search);
   });
 
+  it("Ctrl+I opens the Ryuugames URL import", async () => {
+    render(<App />);
+    await screen.findByText("edición");
+    fireEvent.keyDown(window, { key: "i", ctrlKey: true });
+    expect(await screen.findByRole("dialog", { name: "Importar desde Ryuugames (URL)" })).toBeTruthy();
+  });
+
   it("is view-only in read-only mode", async () => {
     setup(true, 3);
     await screen.findByText(/1 de 3/);
@@ -389,6 +396,8 @@ describe("Atajos", () => {
     expect(matchShortcut(e("p", { ctrlKey: true }))).toBeNull();
     expect(matchShortcut(e("n", { ctrlKey: true }))?.id).toBe("new-game");
     expect(matchShortcut(e("n", { ctrlKey: true, shiftKey: true }))).toBeNull();
+    expect(matchShortcut(e("i", { ctrlKey: true }))?.id).toBe("import-web");
+    expect(matchShortcut(e("I", { ctrlKey: true, shiftKey: true }))).toBeNull();
     expect(matchShortcut(e("1", { metaKey: true }))?.id).toBe("view-list");
     expect(matchShortcut(e("2", { ctrlKey: true }))?.id).toBe("view-gallery");
     expect(matchShortcut(e("k", { ctrlKey: true, altKey: true }))).toBeNull();
