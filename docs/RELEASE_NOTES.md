@@ -1,4 +1,27 @@
-# Notas de la versión 0.9.0 (candidata)
+# Notas de versión — RPG Maker Library (escritorio)
+
+## 0.13.0 — Importar Otomi Games (2026-12-11, ADR-027)
+- **Herramientas → Importar Otomi Games…**: analiza una carpeta (con subcarpetas) buscando `otomi-games.com_<código>.rar|zip|7z` y carpetas con ese nombre. Solo lee nombres: no extrae ni modifica nada. Muestra los archivos repetidos, los juegos que ya están en la biblioteca y los nombres que no se pudieron interpretar.
+- Busca los juegos seleccionados en otomi-games.com (API REST de WordPress), uno cada 1,5 s, con progreso y cancelación. Una publicación solo se acepta si enlaza exactamente ese archivo: si no hay ninguna es «No encontrado» y si hay varias es «Dudoso». Las consultas se recuerdan durante la sesión.
+- Vista previa con el título y la descripción originales (sin traducir) y la portada. Al importar se usa página `Otome`, idioma `Japonés`, tipo `Otro`, tag `otomi`, código `OT-RJ…` (u `OT-<código>`) y como ruta el archivo local. Cada juego va en su propia transacción, con backup previo.
+- **Duplicados:** bloquean el mismo `OT-…`, el mismo archivo en `ruta` o el mismo RJ. Si el RJ ya vino de Ryuugames (`RY-RJ…`) o hay un título idéntico, se pide confirmación. Nunca se modifican juegos existentes.
+- **Seguridad:** solo https de otomi-games.com, sin seguir redirecciones. Si el sitio bloquea (403/429/503), el lote se detiene.
+- La importación desde Ryuugames no cambia.
+
+## 0.12.0 — Etiquetas e importación sin código (2026-12-10, ADR-026)
+- Buscador de etiquetas en la barra lateral, con `Favorito` fijado arriba.
+- Al importar desde Ryuugames se infieren idioma y tipo a partir de los tags, y se puede importar sin código (duplicados por título).
+- Una portada AVIF ya no bloquea la importación. Atajo `Ctrl+I`. Icono propio del instalador NSIS.
+
+## 0.11.0 — Tags al importar desde Ryuugames (2026-12-10, ADR-025)
+- La importación por URL trae las etiquetas de la publicación (reutiliza la grafía de la biblioteca) y usa el idioma «Inglés» por defecto.
+
+## 0.10.0 — Importar desde Ryuugames (2026-11-27, ADR-021 a ADR-023)
+- **Herramientas → Importar desde Ryuugames (URL)**: agrega un juego nuevo desde la URL de su publicación, con título, descripción, portada y código `RY-…`.
+
+---
+
+## 0.9.0 (candidata)
 
 Primera versión de la aplicación de escritorio **RPG Maker Library** (Tauri 2 + Rust + React + SQLite). Es un catálogo local: sin nube, sin cuenta, sin telemetría y sin autoactualización. Los programas Python siguen intactos y compatibles.
 

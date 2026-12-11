@@ -52,7 +52,7 @@ Marque cada punto con evidencia (salida del comando, hash, captura). **Etiquetar
 - [ ] Sin afirmaciones de rendimiento que no estén en `BENCHMARKS.md`.
 
 ## 8. Versión y etiqueta (solo con aprobación del usuario)
-- [ ] Versión coherente en `desktop/src-tauri/tauri.conf.json` (`version`), `desktop/src-tauri/Cargo.toml` (`version`) y `desktop/package.json` (`version`). En la 0.9.0 los tres coinciden.
+- [ ] Versión coherente en `desktop/src-tauri/tauri.conf.json` (`version`), `desktop/src-tauri/Cargo.toml` (`version`) y `desktop/package.json` (`version`). Los tres deben coincidir (actual: 0.13.0), igual que `Cargo.lock`, `package-lock.json`, `docs/MANUAL.md`, `docs/BUILD_LINUX.md` y `docs/RELEASE_NOTES.md`.
 - [ ] Commit(s) locales con mensajes claros. Fusión a `main` solo con autorización.
-- [ ] `git tag -a v0.9.0 -m "…"` y subir etiqueta/instaladores: **solo si el usuario lo aprueba**.
+- [ ] `git tag -a v<versión> -m "…"` y subir etiqueta/instaladores: **solo si el usuario lo aprueba**.
 - [ ] No hay autoactualización, telemetría ni servicios en segundo plano (verificado en `Cargo.toml` y capacidades).
