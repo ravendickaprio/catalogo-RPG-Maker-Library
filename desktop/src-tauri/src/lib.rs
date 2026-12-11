@@ -7,6 +7,7 @@ pub mod importer;
 pub mod maintenance;
 pub mod migrate;
 pub mod models;
+pub mod otomi;
 pub mod passwords;
 pub mod protocol;
 pub mod repo;
@@ -78,7 +79,12 @@ pub fn app_builder<R: tauri::Runtime>(
             commands::delete_page_password,
             commands::copy_page_password,
             commands::ryuugames_analyze,
-            commands::ryuugames_add
+            commands::ryuugames_add,
+            commands::otomi_scan,
+            commands::otomi_lookup,
+            commands::otomi_cancel,
+            commands::otomi_add,
+            commands::otomi_preview
         ])
 }
 

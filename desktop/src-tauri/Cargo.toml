@@ -1,6 +1,6 @@
 [package]
 name = "rpg-library"
-version = "0.12.0"
+version = "0.13.0"
 description = "RPG Maker Library — catálogo local de juegos RPG Maker"
 edition = "2021"
 rust-version = "1.80"

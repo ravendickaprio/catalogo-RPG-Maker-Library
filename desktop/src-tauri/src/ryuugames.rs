@@ -72,7 +72,7 @@ pub fn slug_de_url(raw: &str) -> Result<String, AppError> {
 
 // ---------------------------------------------------------------- HTML / texto
 /// Decodificador mínimo de entidades (numéricas y las que usa WordPress en títulos y texto).
-fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     rx!(r"&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);")
         .replace_all(s, |c: &regex::Captures| {
             let e = &c[1];
@@ -628,7 +628,16 @@ pub fn analyze(
 
 /// GET con límites; 403/429/503 y los desafíos anti-bot se informan sin reintentar ni eludir.
 pub fn http_get(url: &str, max: u64) -> Result<Vec<u8>, AppError> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    get_with(url, max, true)
+}
+
+/// Como `http_get`; sin `redirects` una respuesta 3xx es un error (para no salir del sitio validado).
+pub(crate) fn get_with(url: &str, max: u64, redirects: bool) -> Result<Vec<u8>, AppError> {
+    let mut cfg = ureq::Agent::config_builder();
+    if !redirects {
+        cfg = cfg.max_redirects(0);
+    }
+    let agent: ureq::Agent = cfg
         .timeout_global(Some(Duration::from_secs(20)))
         .user_agent(USER_AGENT)
         .https_only(true)
@@ -641,6 +650,11 @@ pub fn http_get(url: &str, max: u64) -> Result<Vec<u8>, AppError> {
     if matches!(status, 403 | 429 | 503) {
         return Err(bad(format!(
             "el sitio bloqueó la solicitud (HTTP {status}); inténtalo más tarde"
+        )));
+    }
+    if !redirects && (300..400).contains(&status) {
+        return Err(bad(format!(
+            "HTTP {status}: redirección fuera de lo esperado"
         )));
     }
     if status >= 400 {

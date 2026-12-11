@@ -450,6 +450,16 @@ pub fn scan_tree(
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(&ScanProgress),
 ) -> Result<RawScan, AppError> {
+    scan_tree_by(root, cancel, on_progress, |n| find_code(n).is_some())
+}
+
+/// Como `scan_tree`, pero `folder_ok` decide qué carpetas (por nombre) son candidatas.
+pub fn scan_tree_by(
+    root: &Path,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(&ScanProgress),
+    folder_ok: fn(&str) -> bool,
+) -> Result<RawScan, AppError> {
     if !root.is_dir() {
         return Err(AppError::InvalidInput(format!(
             "'{}' no es una carpeta existente.",
@@ -494,7 +504,7 @@ pub fn scan_tree(
                     continue;
                 }
                 // Legado: una carpeta con código es un candidato, y también se recorre.
-                let c = find_code(&name).is_some().then(|| RawCandidate {
+                let c = folder_ok(&name).then(|| RawCandidate {
                     kind: "carpeta",
                     path: path.clone(),
                     name: name.clone(),

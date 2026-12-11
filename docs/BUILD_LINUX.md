@@ -59,7 +59,7 @@ Rutas relativas a `desktop/src-tauri/target/release/bundle/`:
 | DEB | `deb/*.deb` | `sudo apt install ./archivo.deb` |
 | AppImage | `appimage/*.AppImage` | `chmod +x` y ejecutar |
 
-Los nombres exactos los decide Tauri (producto «RPG Maker Library», versión 0.12.0). También queda el binario suelto `target/release/rpg-library`.
+Los nombres exactos los decide Tauri (producto «RPG Maker Library», versión 0.13.0). También queda el binario suelto `target/release/rpg-library`.
 
 ## 4. Ejecutar contra su base de datos
 ```bash

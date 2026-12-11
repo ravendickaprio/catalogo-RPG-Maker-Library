@@ -6,6 +6,7 @@ import ConfirmDialog from "./components/ConfirmDialog";
 import SettingsDialog from "./components/SettingsDialog";
 import ImportDialog from "./components/ImportDialog";
 import RyuugamesDialog from "./components/RyuugamesDialog";
+import OtomiDialog from "./components/OtomiDialog";
 import MaintenanceDialog from "./components/MaintenanceDialog";
 import DashboardDialog, { type DashboardFilter } from "./components/DashboardDialog";
 import ReviewDialog, { type ReviewCriterion } from "./components/ReviewDialog";
@@ -59,6 +60,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [ryuuOpen, setRyuuOpen] = useState(false);
+  const [otomiOpen, setOtomiOpen] = useState(false);
   const [maintOpen, setMaintOpen] = useState(false);
   const [dashOpen, setDashOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -315,6 +317,7 @@ export default function App() {
       { id: "delete", label: "Eliminar juego seleccionado", run: () => sendCommand("delete") },
       { id: "import", label: "Importar juegos…", run: () => setImportOpen(true) },
       { id: "ryuugames", label: "Importar desde Ryuugames (URL)", run: () => setRyuuOpen(true) },
+      { id: "otomi", label: "Importar Otomi Games…", run: () => setOtomiOpen(true) },
       { id: "export", label: "Exportar biblioteca…", run: () => setExportOpen(true) },
       { id: "passwords", label: "Contraseñas por página", run: () => setPasswordsOpen(true) },
       { id: "maintenance", label: "Centro de mantenimiento", run: () => setMaintOpen(true) },
@@ -423,6 +426,7 @@ export default function App() {
           items={[
             { id: "import", label: "Importar…", title: "Importar juegos desde una carpeta", run: () => setImportOpen(true) },
             { id: "ryuugames", label: "Importar desde Ryuugames (URL)", title: "Agregar un juego desde la URL de su publicación (consulta ryuugames.com) — Ctrl+I", run: () => setRyuuOpen(true) },
+            { id: "otomi", label: "Importar Otomi Games…", title: "Importar juegos desde una carpeta otomi-games.com_<código> (consulta otomi-games.com)", run: () => setOtomiOpen(true) },
             { id: "export", label: "Exportar biblioteca…", title: "Guardar los datos en CSV o JSON", run: () => setExportOpen(true) },
             { id: "passwords", label: "Contraseñas por página", title: "Contraseñas de descompresión de cada página", run: () => setPasswordsOpen(true) },
             { id: "maintenance", label: "Mantenimiento", title: "Detectar y corregir problemas de la biblioteca", run: () => setMaintOpen(true) },
@@ -547,6 +551,16 @@ export default function App() {
               setCreating(false);
               setSelectedId(g.id);
             });
+          }}
+        />
+      )}
+      {otomiOpen && (
+        <OtomiDialog
+          readOnly={readOnly}
+          onClose={() => setOtomiOpen(false)}
+          onAdded={(n) => {
+            afterWrite();
+            setToast(`${n} juego(s) importados desde Otomi Games`);
           }}
         />
       )}

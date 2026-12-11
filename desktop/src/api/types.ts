@@ -376,3 +376,49 @@ export interface RyuugamesPreview {
   /** RPGM → «RPG»; null si no hay RPGM. */
   tipoInferido: string | null;
 }
+
+// Importar desde Otomi Games (carpeta de nombres `otomi-games.com_<CÓDIGO>`)
+export interface OtomiScanItem {
+  code: string;
+  paths: string[];
+  existing: string | null;
+}
+export interface OtomiScan {
+  items: OtomiScanItem[];
+  invalid: string[];
+  scanned: number;
+  cancelled: boolean;
+  truncated: boolean;
+}
+export type OtomiEstado = "encontrado" | "no_encontrado" | "dudoso" | "duplicado" | "error";
+export interface OtomiRow {
+  code: string;
+  estado: OtomiEstado;
+  titulo: string;
+  rj: string;
+  codigo: string;
+  url: string;
+  hasCover: boolean;
+  avisos: string[];
+  duplicadoPor: string | null;
+  confirmar: string[];
+  error: string | null;
+}
+export interface OtomiProgress {
+  done: number;
+  total: number;
+  code: string;
+  row: OtomiRow | null;
+}
+export interface OtomiPreview extends OtomiRow {
+  slug: string;
+  descripcion: string;
+  coverDataUrl: string | null;
+  paths: string[];
+}
+export interface OtomiAddResult {
+  code: string;
+  ok: boolean;
+  gameId: number | null;
+  error: string | null;
+}

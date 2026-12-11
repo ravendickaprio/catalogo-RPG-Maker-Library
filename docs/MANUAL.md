@@ -1,19 +1,19 @@
-# Manual de usuario — RPG Maker Library (versión de escritorio 0.12.0)
+# Manual de usuario — RPG Maker Library (versión de escritorio 0.13.0)
 
 RPG Maker Library es un catálogo local de juegos de RPG Maker. Funciona sin conexión, sin cuenta y sin telemetría, y usa **la misma base de datos SQLite (`juegos.db`) que los programas Python** del repositorio.
 
 ## 1. Instalación
 
 ### Windows
-1. Ejecute el instalador `RPG Maker Library_0.12.0_x64-setup.exe` (NSIS). Se instala **por usuario**, sin permisos de administrador. Al compilar en Windows también se genera un instalador `.msi`; el flujo de CI solo produce el de NSIS.
+1. Ejecute el instalador `RPG Maker Library_0.13.0_x64-setup.exe` (NSIS). Se instala **por usuario**, sin permisos de administrador. Al compilar en Windows también se genera un instalador `.msi`; el flujo de CI solo produce el de NSIS.
 2. Abra «RPG Maker Library» desde el menú Inicio.
 
 El instalador necesita WebView2, que ya viene con Windows 11 y con Windows 10 actualizado.
 
 ### Linux (Fedora / Nobara y derivados)
-- **`.rpm`:** `sudo dnf install ./rpg-library-0.12.0-1.x86_64.rpm`
-- **AppImage:** `chmod +x RPG-Maker-Library_0.12.0_amd64.AppImage && ./RPG-Maker-Library_0.12.0_amd64.AppImage`
-- **`.deb`** (Debian/Ubuntu): `sudo apt install ./rpg-library_0.12.0_amd64.deb`
+- **`.rpm`:** `sudo dnf install ./rpg-library-0.13.0-1.x86_64.rpm`
+- **AppImage:** `chmod +x RPG-Maker-Library_0.13.0_amd64.AppImage && ./RPG-Maker-Library_0.13.0_amd64.AppImage`
+- **`.deb`** (Debian/Ubuntu): `sudo apt install ./rpg-library_0.13.0_amd64.deb`
 
 Los nombres exactos de archivo dependen de la herramienta de empaquetado. Para compilar desde el código fuente, vea `docs/BUILD_LINUX.md`. Los paquetes de Linux no se han probado todavía en una máquina real (ver `docs/RELEASE_NOTES.md`).
 
@@ -64,6 +64,19 @@ En la ficha, la ★ marca o desmarca el juego como favorito. Es la etiqueta rese
 En modo solo lectura se puede analizar, pero no importar ni deshacer.
 
 > **No use el importador antiguo** (`Importar_Juegos_RPG_Maker_v2.py`) con datos nuevos: tiene errores conocidos (títulos «RY …», estados falsos, códigos cortados por `_`). El de la app los corrige.
+
+## 7 bis. Importar Otomi Games
+**Herramientas → Importar Otomi Games…** (o la paleta de comandos) da de alta los juegos descargados de otomi-games.com.
+1. Elija la carpeta (p. ej. `Otome`) y pulse **Analizar carpeta**. Se recorren las subcarpetas buscando `otomi-games.com_<CÓDIGO>.rar|zip|7z` (y carpetas con ese nombre). Solo se leen nombres: nada se extrae ni se modifica. Se muestran los códigos, los archivos repetidos, los que ya están en la biblioteca y los nombres `otomi-games…` que no se pudieron interpretar.
+2. Marque los juegos y pulse **Buscar seleccionados**. La red **solo** se usa al pulsar: un juego cada 1,5 s, con progreso y **Cancelar**. Lo ya consultado no se vuelve a pedir en la sesión (**Volver a consultar** fuerza otra consulta). Si el sitio bloquea (403/429/503) el lote se detiene; no se intenta eludir.
+3. **Cómo se identifica:** el código del archivo se busca en el sitio y solo se acepta la publicación cuyos enlaces de descarga se llaman exactamente `otomi-games.com_<CÓDIGO>.…`. Si no hay ninguna → «No encontrado»; si hay varias → «Dudoso». Nunca se elige un juego por aproximación (ojo: `O` y `0` son distintos).
+4. Haga clic en un código para ver título, descripción, portada y avisos. Título y descripción se guardan **tal como están en el sitio**, sin traducir (algunas publicaciones están en inglés).
+5. **Importar seleccionados** agrega solo los «Listo para importar». Cada juego en su propia transacción, con backup previo automático:
+   - Página `Otome`, idioma `Japonés`, tipo `Otro`, estado por defecto, tag `otomi`.
+   - Código `OT-RJ…` (u `OT-<CÓDIGO>` si la publicación no tiene RJ); **Ruta** = el archivo local.
+6. **Duplicados:** no se importa si ya existe el código `OT-…`, el archivo en alguna ruta o el mismo RJ. Si el mismo RJ ya vino de Ryuugames (`RY-RJ…`) o hay un título idéntico, hay que marcar «Confirmo que es un juego distinto». Nunca se modifican juegos existentes.
+
+La contraseña de los archivos de Otomi puede guardarse en **Contraseñas por página** para la página `Otome`.
 
 ## 8. Centro de mantenimiento
 **Herramientas → Mantenimiento** muestra un resumen y listas paginadas de **detectores**: sin descripción, sin portada, sin etiquetas, códigos duplicados o vacíos, títulos «RY …», estados inconsistentes, etiquetas huérfanas, rutas inexistentes (comprobación cancelable; no accede a rutas de red) y estado del **índice de búsqueda** (con botón de reconstruir).
