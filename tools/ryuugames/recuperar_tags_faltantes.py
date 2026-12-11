@@ -254,7 +254,7 @@ class RecuperarTagsFaltantes(tk.Toplevel):
             _, self.regs = leer_juegos_sin_tags(self.db)
             self.sesion = rg.cargar_sesion(self.db, "_tags_faltantes")
             filas = construir_filas(self.db, self.regs, self.sesion)
-            self._informe(filas)
+            self.informe = self._informe(filas)
             return parada, filas
         self.cancel.clear()
         self._trabajar(trabajo, "analizado")
