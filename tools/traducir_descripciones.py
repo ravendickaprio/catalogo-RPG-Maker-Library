@@ -174,7 +174,8 @@ def ejecutar(args):
         detenida_por_limite = False
         for i, (juego_id, original, digest) in enumerate(pendientes, 1):
             try:
-                resultado = traducir_con_reintentos(\n                    traducir, original, args.retries, args.backoff\n                )
+                resultado = traducir_con_reintentos(
+                    traducir, original, args.retries, args.backoff\n                )
                 if not resultado or not resultado.strip():
                     raise RuntimeError("Traducción vacía.")
                 resultado = resultado.strip()
@@ -224,9 +225,12 @@ def main():
     parser.add_argument("--api-url", default="https://libretranslate.com")
     parser.add_argument("--api-key", default=os.environ.get("LIBRETRANSLATE_API_KEY"))
     parser.add_argument("--limit", type=int, default=0, help="Máximo por ejecución; 0 = todos.")
-    parser.add_argument("--delay", type=float, default=3.0,\n                        help="Pausa entre solicitudes (default: 3 segundos).")
-    parser.add_argument("--retries", type=int, default=5,\n                        help="Reintentos ante errores temporales (default: 5).")
-    parser.add_argument("--backoff", type=float, default=15.0,\n                        help="Espera inicial para reintentos; se duplica en cada intento.")
+    parser.add_argument("--delay", type=float, default=3.0,
+                        help="Pausa entre solicitudes (default: 3 segundos).")
+    parser.add_argument("--retries", type=int, default=5,
+                        help="Reintentos ante errores temporales (default: 5).")
+    parser.add_argument("--backoff", type=float, default=15.0,
+                        help="Espera inicial para reintentos; se duplica en cada intento.")
     parser.add_argument("--overwrite", action="store_true", help="Volver a traducir.")
     parser.add_argument("--dry-run", action="store_true", help="Solo contar pendientes.")
     args = parser.parse_args()
