@@ -175,7 +175,8 @@ def ejecutar(args):
         for i, (juego_id, original, digest) in enumerate(pendientes, 1):
             try:
                 resultado = traducir_con_reintentos(
-                    traducir, original, args.retries, args.backoff\n                )
+                    traducir, original, args.retries, args.backoff
+                )
                 if not resultado or not resultado.strip():
                     raise RuntimeError("Traducción vacía.")
                 resultado = resultado.strip()
