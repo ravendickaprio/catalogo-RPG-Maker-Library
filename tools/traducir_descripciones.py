@@ -202,7 +202,8 @@ def ejecutar(args):
                 break
             except Exception as exc:
                 errores += 1
-                print(f"[{i}/{len(pendientes)}] ID {juego_id}: ERROR: {exc}",\n                      file=sys.stderr)
+                print(f"[{i}/{len(pendientes)}] ID {juego_id}: ERROR: {exc}",
+                      file=sys.stderr)
             if i < len(pendientes) and args.delay:
                 time.sleep(args.delay)
 
