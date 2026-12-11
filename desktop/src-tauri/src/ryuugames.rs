@@ -72,7 +72,7 @@ pub fn slug_de_url(raw: &str) -> Result<String, AppError> {
 
 // ---------------------------------------------------------------- HTML / texto
 /// Decodificador mínimo de entidades (numéricas y las que usa WordPress en títulos y texto).
-fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     rx!(r"&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);")
         .replace_all(s, |c: &regex::Captures| {
             let e = &c[1];

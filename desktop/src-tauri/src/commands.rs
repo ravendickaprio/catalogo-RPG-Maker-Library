@@ -2,7 +2,7 @@ use crate::error::AppError;
 use crate::models::*;
 use crate::settings::Settings;
 use crate::{
-    backup, db, images, importer, maintenance, migrate, passwords, repo, ryuugames, write,
+    backup, db, images, importer, maintenance, migrate, otomi, passwords, repo, ryuugames, write,
 };
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
@@ -186,6 +186,8 @@ pub struct AppState {
     /// Último análisis de Ryuugames (con la portada) y su token; el frontend solo envía el token.
     ryuugames: Mutex<Option<(u64, ryuugames::Analysis)>>,
     ryuugames_token: AtomicU64,
+    /// Códigos de Otomi escaneados y sus consultas (con portada); el frontend solo envía códigos.
+    otomi: otomi::OtomiState,
 }
 
 impl AppState {
@@ -197,6 +199,7 @@ impl AppState {
             data_dir: Mutex::new(None),
             ryuugames: Mutex::new(None),
             ryuugames_token: AtomicU64::new(0),
+            otomi: Default::default(),
         }
     }
 
@@ -1013,4 +1016,235 @@ pub async fn ryuugames_add(
         *s = None;
     }
     Ok(g)
+}
+
+// ------------------------------------------------------------------ Otomi Games
+
+fn otomi_map(
+    m: &otomi::OtomiState,
+) -> Result<std::sync::MutexGuard<'_, std::collections::HashMap<String, otomi::OtomiEntry>>, AppError>
+{
+    m.lock()
+        .map_err(|_| AppError::Database("Estado de Otomi no disponible.".into()))
+}
+
+/// Códigos en MAYÚSCULAS, sin repetir, existentes en el estado y como máximo `MAX_CODES`.
+fn otomi_codes(m: &otomi::OtomiState, codes: Vec<String>) -> Result<Vec<String>, AppError> {
+    if codes.len() > otomi::MAX_CODES {
+        return Err(AppError::InvalidInput(format!(
+            "Máximo {} juegos por operación.",
+            otomi::MAX_CODES
+        )));
+    }
+    let map = otomi_map(m)?;
+    let mut out: Vec<String> = Vec::new();
+    for c in codes {
+        let c = c.to_ascii_uppercase();
+        if !map.contains_key(&c) {
+            return Err(AppError::NotFound(format!("Código {c} no escaneado.")));
+        }
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+/// Escanea `root` (solo nombres) en busca de `otomi-games.com_<CODE>`. Las rutas se reemplazan,
+/// pero las consultas ya hechas se conservan para los códigos que siguen presentes.
+#[tauri::command]
+pub async fn otomi_scan(
+    state: State<'_, AppState>,
+    root: String,
+    on_progress: tauri::ipc::Channel<importer::ScanProgress>,
+) -> Result<otomi::OtomiScan, AppError> {
+    let ready = state.ready()?;
+    let root_path = PathBuf::from(root.trim());
+    let guard = importer::FlagGuard::acquire(
+        &otomi::BUSY,
+        &otomi::CANCEL,
+        "Ya hay una operación de Otomi en curso.",
+    )?;
+    let scan = tauri::async_runtime::spawn_blocking(move || {
+        let cancel = guard.cancel_flag();
+        let _guard = guard;
+        let raw = importer::scan_tree_by(
+            &root_path,
+            cancel,
+            &mut |p| {
+                let _ = on_progress.send(p.clone());
+            },
+            otomi::empieza_otomi,
+        )?;
+        otomi::build_scan(&*ready.lock_conn()?, raw)
+    })
+    .await
+    .map_err(|e| AppError::Database(format!("Tarea interrumpida: {e}")))??;
+    if !scan.cancelled {
+        let mut map = otomi_map(&state.otomi)?;
+        let mut old = std::mem::take(&mut *map);
+        for i in &scan.items {
+            let lookup = old.remove(&i.code).and_then(|e| e.lookup);
+            map.insert(
+                i.code.clone(),
+                otomi::OtomiEntry {
+                    paths: i.paths.clone(),
+                    lookup,
+                },
+            );
+        }
+    }
+    Ok(scan)
+}
+
+/// Consulta el sitio código por código (la red va fuera del candado de la DB). Salta los códigos
+/// con consulta guardada salvo `refresh`; se detiene si el sitio bloquea o se cancela.
+#[tauri::command]
+pub async fn otomi_lookup(
+    state: State<'_, AppState>,
+    codes: Vec<String>,
+    refresh: bool,
+    on_progress: tauri::ipc::Channel<otomi::OtomiProgress>,
+) -> Result<Vec<otomi::OtomiRow>, AppError> {
+    let ready = state.ready()?;
+    let map = state.otomi.clone();
+    let codes = otomi_codes(&map, codes)?;
+    let guard = importer::FlagGuard::acquire(
+        &otomi::BUSY,
+        &otomi::CANCEL,
+        "Ya hay una operación de Otomi en curso.",
+    )?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let cancel = guard.cancel_flag();
+        let _guard = guard;
+        let todo: Vec<String> = {
+            let m = otomi_map(&map)?;
+            codes
+                .iter()
+                .filter(|c| refresh || m[*c].lookup.is_none())
+                .cloned()
+                .collect()
+        };
+        let (total, mut done) = (todo.len(), 0);
+        otomi::batch(
+            &todo,
+            cancel,
+            otomi::GAME_PAUSE,
+            |c| {
+                otomi::lookup(c, ryuugames::http_get, |l| {
+                    otomi::check_dups(&*ready.lock_conn()?, l)
+                })
+            },
+            |c, l| {
+                done += 1;
+                let row = l.row();
+                if let Ok(mut m) = otomi_map(&map) {
+                    if let Some(e) = m.get_mut(c) {
+                        e.lookup = Some(l.clone());
+                    }
+                }
+                let _ = on_progress.send(otomi::OtomiProgress {
+                    done,
+                    total,
+                    code: c.to_string(),
+                    row: Some(row),
+                });
+            },
+        );
+        let m = otomi_map(&map)?;
+        Ok(codes
+            .iter()
+            .filter_map(|c| m[c].lookup.as_ref().map(|l| l.row()))
+            .collect())
+    })
+    .await
+    .map_err(|e| AppError::Database(format!("Tarea interrumpida: {e}")))?
+}
+
+#[tauri::command]
+pub async fn otomi_cancel() -> Result<(), AppError> {
+    otomi::request_cancel();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn otomi_preview(
+    state: State<'_, AppState>,
+    code: String,
+) -> Result<otomi::OtomiPreview, AppError> {
+    let map = otomi_map(&state.otomi)?;
+    let e = map
+        .get(&code.to_ascii_uppercase())
+        .ok_or_else(|| AppError::NotFound("Código no escaneado.".into()))?;
+    let l = e
+        .lookup
+        .as_ref()
+        .ok_or_else(|| AppError::NotFound("Todavía no se consultó este juego.".into()))?;
+    Ok(l.preview(e.paths.clone()))
+}
+
+/// Agrega los juegos `encontrado` (los que piden confirmar, solo si están en `confirmed`).
+/// Una transacción por juego: un fallo no revierte los demás.
+#[tauri::command]
+pub async fn otomi_add(
+    state: State<'_, AppState>,
+    codes: Vec<String>,
+    confirmed: Vec<String>,
+) -> Result<Vec<otomi::OtomiAddResult>, AppError> {
+    let map = state.otomi.clone();
+    let codes = otomi_codes(&map, codes)?;
+    let confirmed: Vec<String> = confirmed.iter().map(|c| c.to_ascii_uppercase()).collect();
+    run_write(&state, move |c| {
+        let mut out = Vec::new();
+        for code in codes {
+            let (l, ruta) = {
+                let m = otomi_map(&map)?;
+                let e = &m[&code];
+                (
+                    e.lookup.clone(),
+                    e.paths.first().cloned().unwrap_or_default(),
+                )
+            };
+            let ok = confirmed.contains(&code);
+            let r = match l {
+                Some(l) if l.estado == "encontrado" && (l.confirmar.is_empty() || ok) => {
+                    otomi::insert(c, &l, &ruta, ok).map(|g| (l, g.summary.id))
+                }
+                Some(l) => Err(AppError::InvalidInput(format!(
+                    "No se puede agregar ({}).",
+                    if l.estado == "encontrado" {
+                        "requiere confirmación"
+                    } else {
+                        l.estado
+                    }
+                ))),
+                None => Err(AppError::InvalidInput("Todavía no se consultó.".into())),
+            };
+            out.push(match r {
+                Ok((mut l, id)) => {
+                    // un reintento lo verá como duplicado
+                    l.estado = "duplicado";
+                    l.duplicado_por = Some(format!("importado ahora: id {id}"));
+                    l.cover = None;
+                    if let Some(e) = otomi_map(&map)?.get_mut(&code) {
+                        e.lookup = Some(l);
+                    }
+                    otomi::OtomiAddResult {
+                        code,
+                        ok: true,
+                        game_id: Some(id),
+                        error: None,
+                    }
+                }
+                Err(e) => otomi::OtomiAddResult {
+                    code,
+                    ok: false,
+                    game_id: None,
+                    error: Some(e.to_string()),
+                },
+            });
+        }
+        Ok(out)
+    })
+    .await
 }
