@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 import tkinter.font as tkfont
 
 import ryuugames as rg
+from recuperar_tags_faltantes import RecuperarTagsFaltantes
 
 COLUMNAS = [("sel", "Aplicar", 80), ("codigo", "Código", 120), ("codigo_busqueda", "Búsqueda", 100),
             ("titulo_actual", "Título actual", 180), ("titulo_encontrado", "Título encontrado", 220),
@@ -495,6 +496,9 @@ class App(tk.Tk):
         self.btn_tags = ttk.Button(top, text="Sincronizar tags…", state="disabled",
                                    command=lambda: SincronizarTags(self))
         self.btn_tags.pack(side="left")
+        self.btn_tags_faltantes = ttk.Button(top, text="Recuperar tags faltantes…", state="disabled",
+                                             command=lambda: RecuperarTagsFaltantes(self))
+        self.btn_tags_faltantes.pack(side="left", padx=8)
         self.lbl_db = ttk.Label(top, text="Ninguna base de datos seleccionada")
         self.lbl_db.pack(side="left", padx=8)
 
@@ -574,6 +578,7 @@ class App(tk.Tk):
         self.btn_buscar.config(state="normal")
         self.btn_importar.config(state="normal")
         self.btn_tags.config(state="normal")
+        self.btn_tags_faltantes.config(state="normal")
 
     def _recargar(self):
         self.total, self.regs = rg.leer_candidatos(self.db)
