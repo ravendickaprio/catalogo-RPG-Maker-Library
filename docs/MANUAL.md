@@ -1,19 +1,19 @@
-# Manual de usuario — RPG Maker Library (versión de escritorio 0.12.0)
+# Manual de usuario — RPG Maker Library (versión de escritorio 0.13.0)
 
 RPG Maker Library es un catálogo local de juegos de RPG Maker. Funciona sin conexión, sin cuenta y sin telemetría, y usa **la misma base de datos SQLite (`juegos.db`) que los programas Python** del repositorio.
 
 ## 1. Instalación
 
 ### Windows
-1. Ejecute el instalador `RPG Maker Library_0.12.0_x64-setup.exe` (NSIS). Se instala **por usuario**, sin permisos de administrador. Al compilar en Windows también se genera un instalador `.msi`; el flujo de CI solo produce el de NSIS.
+1. Ejecute el instalador `RPG Maker Library_0.13.0_x64-setup.exe` (NSIS). Se instala **por usuario**, sin permisos de administrador. Al compilar en Windows también se genera un instalador `.msi`; el flujo de CI solo produce el de NSIS.
 2. Abra «RPG Maker Library» desde el menú Inicio.
 
 El instalador necesita WebView2, que ya viene con Windows 11 y con Windows 10 actualizado.
 
 ### Linux (Fedora / Nobara y derivados)
-- **`.rpm`:** `sudo dnf install ./rpg-library-0.12.0-1.x86_64.rpm`
-- **AppImage:** `chmod +x RPG-Maker-Library_0.12.0_amd64.AppImage && ./RPG-Maker-Library_0.12.0_amd64.AppImage`
-- **`.deb`** (Debian/Ubuntu): `sudo apt install ./rpg-library_0.12.0_amd64.deb`
+- **`.rpm`:** `sudo dnf install ./rpg-library-0.13.0-1.x86_64.rpm`
+- **AppImage:** `chmod +x RPG-Maker-Library_0.13.0_amd64.AppImage && ./RPG-Maker-Library_0.13.0_amd64.AppImage`
+- **`.deb`** (Debian/Ubuntu): `sudo apt install ./rpg-library_0.13.0_amd64.deb`
 
 Los nombres exactos de archivo dependen de la herramienta de empaquetado. Para compilar desde el código fuente, vea `docs/BUILD_LINUX.md`. Los paquetes de Linux no se han probado todavía en una máquina real (ver `docs/RELEASE_NOTES.md`).
 
