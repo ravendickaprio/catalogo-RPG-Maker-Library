@@ -17,7 +17,7 @@ La **aplicación principal** es la de escritorio en `desktop/` (Rust + Tauri 2, 
 - **Copias de seguridad:** copia automática antes de la primera escritura de cada sesión, y restauración y verificación de integridad.
 - **Exportación** a CSV o JSON.
 - **Interfaz:** tema oscuro moderno (además de Claro, Noche y Sistema), tipografía Fira, uso completo con teclado y paleta de comandos (`Ctrl+K`).
-- **Importar desde Ryuugames:** *Herramientas → Importar desde Ryuugames (URL)* agrega un juego nuevo a partir de la URL de su publicación (título, descripción, portada y código `RY-…`), avisando de duplicados. Solo se conecta cuando pulsas «Analizar» (ADR-023).
+- **Importar desde Ryuugames:** *Herramientas → Importar desde Ryuugames (URL)* agrega un juego nuevo a partir de la URL de su publicación (título, descripción, portada y código `RY-…`), avisando de duplicados. Admite la URL pegada con texto alrededor y slugs con Unicode, y reconoce códigos RJ, DLsite, VNDB, Steam y FANZA (ADR-028). Solo se conecta cuando pulsas «Analizar» (ADR-023).
 - **Importar Otomi Games:** *Herramientas → Importar Otomi Games…* analiza una carpeta con archivos `otomi-games.com_<código>.rar|zip|7z`, localiza cada juego en otomi-games.com (verificando el nombre exacto del archivo), muestra título, descripción y portada en japonés y agrega solo los que faltan: página `Otome`, idioma `Japonés`, tag `otomi`, código `OT-RJ…`. Solo consulta la web al pulsar «Buscar seleccionados» (ADR-027).
 - **Local:** sin cuenta, nube ni telemetría; solo las dos importaciones anteriores acceden a Internet, y solo bajo demanda.
 
@@ -59,7 +59,7 @@ Cada juego guarda:
 - `id`: identificador interno.
 - `titulo`: nombre del juego.
 - `descripcion`: descripción.
-- `estado`: Sin empezar, Empezado o Terminado.
+- `estado`: Sin empezar, Empezado, Buggeado (empezado pero bloqueado por errores) o Terminado.
 - `idioma`: Español, Inglés o Japonés.
 - `imagen`: portada almacenada en la base.
 - `ruta`: ubicación del juego.

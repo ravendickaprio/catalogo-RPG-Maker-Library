@@ -1,5 +1,11 @@
 # Notas de versión — RPG Maker Library (escritorio)
 
+## 0.14.0 — URLs con Unicode, identificadores multiplataforma y estado «Buggeado» (2026-12-30, ADR-028)
+- **Importar desde Ryuugames:** se puede pegar la URL con el texto que la rodea (emojis, paréntesis, comillas, Markdown, puntuación, caracteres invisibles). Ya funcionan los slugs con símbolos o japonés (`idol☆…`), que antes se rechazaban, y su portada.
+- **Más identificadores:** el primer RJ (aunque haya varios), otros códigos de DLsite (RE/VJ/BJ), el último enlace de VNDB (`RY-v11992`, `RY-r174492`), Steam y FANZA (`RY-d_…`). Los demás identificadores de la publicación también detectan duplicados. Sin ninguno, el juego se sigue agregando con el código pendiente.
+- **Estado «Buggeado»** para juegos empezados que no se pueden continuar por errores: en el formulario, los filtros, el orden y con su propia insignia. La sugerencia del día lo excluye. Sin migración: no cambia ningún juego existente.
+- Los editores Python legacy conocen el nuevo estado y ya no lo sustituyen por «Sin empezar» al guardar.
+
 ## 0.13.0 — Importar Otomi Games (2026-12-11, ADR-027)
 - **Herramientas → Importar Otomi Games…**: analiza una carpeta (con subcarpetas) buscando `otomi-games.com_<código>.rar|zip|7z` y carpetas con ese nombre. Solo lee nombres: no extrae ni modifica nada. Muestra los archivos repetidos, los juegos que ya están en la biblioteca y los nombres que no se pudieron interpretar.
 - Busca los juegos seleccionados en otomi-games.com (API REST de WordPress), uno cada 1,5 s, con progreso y cancelación. Una publicación solo se acepta si enlaza exactamente ese archivo: si no hay ninguna es «No encontrado» y si hay varias es «Dudoso». Las consultas se recuerdan durante la sesión.
