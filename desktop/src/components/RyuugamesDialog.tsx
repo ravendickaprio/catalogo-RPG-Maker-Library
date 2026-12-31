@@ -144,7 +144,9 @@ export default function RyuugamesDialog({ readOnly, idiomas, tipos, onClose, onA
           <div className="dialog-actions">
             <input
               id={`${uid}-u`}
-              type="url"
+              type="text"
+              inputMode="url"
+              spellCheck={false}
               style={{ flex: 1 }}
               placeholder="https://www.ryuugames.com/…"
               value={url}
@@ -175,7 +177,7 @@ export default function RyuugamesDialog({ readOnly, idiomas, tipos, onClose, onA
               <h3 className="suggest-game-title">{preview.titulo}</h3>
               {pending ? (
                 <p className="note">
-                  Código pendiente: la publicación no tiene código RJ ni enlace de Steam. Se agregará sin código; asígnalo después a mano.
+                  Código pendiente: la publicación no tiene código RJ, VNDB, DLsite, Steam ni FANZA reconocible. Se agregará sin código; asígnalo después a mano.
                 </p>
               ) : (
                 <p className="cell-muted">

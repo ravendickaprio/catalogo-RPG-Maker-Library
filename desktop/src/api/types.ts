@@ -358,7 +358,7 @@ export interface RyuugamesPreview {
   descripcion: string;
   codigo: string;
   /** "" si la publicación no tiene RJ ni Steam: el código queda pendiente (vacío). */
-  fuente: "RJ" | "Steam" | "";
+  fuente: "RJ" | "DLsite" | "VNDB" | "Steam" | "FANZA" | "";
   identificador: string;
   coverDataUrl: string | null;
   avisoImagen: string | null;

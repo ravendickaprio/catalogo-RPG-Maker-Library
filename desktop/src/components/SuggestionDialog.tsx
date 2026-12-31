@@ -99,7 +99,7 @@ export default function SuggestionDialog({ onClose, onShowInList }: Props) {
         )}
         {result && !game && (
           <p className="empty" role="status">
-            No hay juegos pendientes: todos los juegos están terminados o la biblioteca está vacía.
+            No hay juegos pendientes: todos los juegos están terminados o buggeados o la biblioteca está vacía.
           </p>
         )}
         {result && game && (
@@ -123,7 +123,7 @@ export default function SuggestionDialog({ onClose, onShowInList }: Props) {
         )}
         {result && (
           <p className="cell-muted">
-            Elegido entre {result.eligibleCount} juegos no terminados de {result.totalCount}
+            Elegido entre {result.eligibleCount} juegos pendientes (ni terminados ni buggeados) de {result.totalCount}
           </p>
         )}
         <p className="note">La sugerencia no modifica tu biblioteca.</p>

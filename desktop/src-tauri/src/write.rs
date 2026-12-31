@@ -7,7 +7,7 @@ use crate::repo;
 use rusqlite::{params, Connection, OptionalExtension};
 use unicode_normalization::UnicodeNormalization;
 
-pub const ESTADOS: [&str; 3] = ["Sin empezar", "Empezado", "Terminado"];
+pub const ESTADOS: [&str; 4] = ["Sin empezar", "Empezado", "Buggeado", "Terminado"];
 pub const IDIOMAS: [&str; 3] = ["Español", "Inglés", "Japonés"];
 pub const PAGINAS: [&str; 8] = [
     "Elonichan",

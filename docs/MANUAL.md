@@ -1,19 +1,19 @@
-# Manual de usuario — RPG Maker Library (versión de escritorio 0.13.0)
+# Manual de usuario — RPG Maker Library (versión de escritorio 0.14.0)
 
 RPG Maker Library es un catálogo local de juegos de RPG Maker. Funciona sin conexión, sin cuenta y sin telemetría, y usa **la misma base de datos SQLite (`juegos.db`) que los programas Python** del repositorio.
 
 ## 1. Instalación
 
 ### Windows
-1. Ejecute el instalador `RPG Maker Library_0.13.0_x64-setup.exe` (NSIS). Se instala **por usuario**, sin permisos de administrador. Al compilar en Windows también se genera un instalador `.msi`; el flujo de CI solo produce el de NSIS.
+1. Ejecute el instalador `RPG Maker Library_0.14.0_x64-setup.exe` (NSIS). Se instala **por usuario**, sin permisos de administrador. Al compilar en Windows también se genera un instalador `.msi`; el flujo de CI solo produce el de NSIS.
 2. Abra «RPG Maker Library» desde el menú Inicio.
 
 El instalador necesita WebView2, que ya viene con Windows 11 y con Windows 10 actualizado.
 
 ### Linux (Fedora / Nobara y derivados)
-- **`.rpm`:** `sudo dnf install ./rpg-library-0.13.0-1.x86_64.rpm`
-- **AppImage:** `chmod +x RPG-Maker-Library_0.13.0_amd64.AppImage && ./RPG-Maker-Library_0.13.0_amd64.AppImage`
-- **`.deb`** (Debian/Ubuntu): `sudo apt install ./rpg-library_0.13.0_amd64.deb`
+- **`.rpm`:** `sudo dnf install ./rpg-library-0.14.0-1.x86_64.rpm`
+- **AppImage:** `chmod +x RPG-Maker-Library_0.14.0_amd64.AppImage && ./RPG-Maker-Library_0.14.0_amd64.AppImage`
+- **`.deb`** (Debian/Ubuntu): `sudo apt install ./rpg-library_0.14.0_amd64.deb`
 
 Los nombres exactos de archivo dependen de la herramienta de empaquetado. Para compilar desde el código fuente, vea `docs/BUILD_LINUX.md`. Los paquetes de Linux no se han probado todavía en una máquina real (ver `docs/RELEASE_NOTES.md`).
 
@@ -32,7 +32,7 @@ Orden de resolución de la ruta: variable de entorno `RPGLIB_DB_PATH` → ruta g
 - **Barra lateral:** filtros por Estado, Idioma y Etiquetas, con conteos. Los conteos son globales (no cambian con la búsqueda actual). En ventanas estrechas (< 900 px) se abre con el botón «☰ Filtros».
 - **Orden:** nombre A–Z/Z–A, código, estado, idioma y más recientes.
 - **Vistas:** lista (Ctrl+1) y galería (Ctrl+2). Ambas están virtualizadas: solo se dibuja lo visible. Las consultas se han medido con 50 000 juegos sintéticos (`BENCHMARKS.md`); el desplazamiento de la galería con bibliotecas tan grandes no se ha medido. Las portadas se cargan solo para las tarjetas visibles.
-- **Juego sugerido del día:** el botón «Juego sugerido del día» elige al azar un juego **no terminado** (estado distinto de «Terminado»). Solo lee: no cambia estado, puntuación ni ningún otro dato, y no guarda historial. Cada pulsación calcula una sugerencia nueva. «Ver en la lista» lo localiza en la biblioteca.
+- **Juego sugerido del día:** el botón «Juego sugerido del día» elige al azar un juego **pendiente** (estado distinto de «Terminado» y de «Buggeado»). Solo lee: no cambia estado, puntuación ni ningún otro dato, y no guarda historial. Cada pulsación calcula una sugerencia nueva. «Ver en la lista» lo localiza en la biblioteca.
 - **Temas:** Sistema, Claro, Oscuro y Noche.
 
 ## 4. Editar juegos y portadas
@@ -64,6 +64,11 @@ En la ficha, la ★ marca o desmarca el juego como favorito. Es la etiqueta rese
 En modo solo lectura se puede analizar, pero no importar ni deshacer.
 
 > **No use el importador antiguo** (`Importar_Juegos_RPG_Maker_v2.py`) con datos nuevos: tiene errores conocidos (títulos «RY …», estados falsos, códigos cortados por `_`). El de la app los corrige.
+
+## 7 ter. Importar desde Ryuugames (URL)
+**Herramientas → Importar desde Ryuugames (URL)** (Ctrl+I). Se puede pegar la URL sola o con el texto que la rodea (emojis, paréntesis, comillas, Markdown `[texto](url)`, puntuación o caracteres invisibles copiados): la app toma el enlace de ryuugames.com. Los slugs con símbolos o japonés (`idol☆…`) funcionan.
+
+El código se elige así (ADR-028): el primer **RJ** que aparece (`RY-RJ01517134`); si no hay, otro código de DLsite (`RE`/`VJ`/`BJ`); luego el **último enlace de VNDB** (`RY-v11992`, `RY-r174492`); luego un único enlace de **Steam** (`RY-4135050`); luego **FANZA** (`RY-d_849870`). Si no se reconoce ninguno, el juego se agrega con el código pendiente para asignarlo a mano. Los demás identificadores de la publicación también se usan para detectar duplicados.
 
 ## 7 bis. Importar Otomi Games
 **Herramientas → Importar Otomi Games…** (o la paleta de comandos) da de alta los juegos descargados de otomi-games.com.

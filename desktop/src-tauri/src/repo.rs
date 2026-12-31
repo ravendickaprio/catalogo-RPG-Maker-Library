@@ -12,9 +12,9 @@ const SUMMARY_COLS: &str =
 coalesce(j.idioma,''), coalesce(j.tipo,''), coalesce(j.pagina,''), coalesce(j.puntuacion,0), \
 (coalesce(length(j.imagen),0) > 0)";
 
-/// Elegible para sugerencia: estado distinto de 'Terminado' (ignora mayúsculas y espacios/tab/CR/LF). Ver ADR-005.
+/// Elegible para sugerencia: estado distinto de 'Terminado' y 'Buggeado' (no se puede continuar) (ignora mayúsculas y espacios/tab/CR/LF). Ver ADR-005.
 const ELIGIBLE: &str =
-    "lower(trim(coalesce(estado,''), ' ' || char(9) || char(10) || char(13))) <> 'terminado'";
+    "lower(trim(coalesce(estado,''), ' ' || char(9) || char(10) || char(13))) NOT IN ('terminado','buggeado')";
 
 pub fn table_exists(conn: &Connection, name: &str) -> Result<bool, AppError> {
     let n: i64 = conn.query_row(
@@ -225,7 +225,7 @@ fn order_by(sort: SortKey, use_b: bool) -> &'static str {
             "(trim(coalesce(j.codigo,'')) = ''), j.codigo COLLATE NOCASE, j.titulo COLLATE NOCASE, j.id"
         }
         SortKey::Status => {
-            "CASE j.estado WHEN 'Sin empezar' THEN 0 WHEN 'Empezado' THEN 1 WHEN 'Terminado' THEN 2 ELSE 3 END, j.titulo COLLATE NOCASE, j.id"
+            "CASE j.estado WHEN 'Sin empezar' THEN 0 WHEN 'Empezado' THEN 1 WHEN 'Buggeado' THEN 2 WHEN 'Terminado' THEN 3 ELSE 4 END, j.titulo COLLATE NOCASE, j.id"
         }
         SortKey::Language => "j.idioma COLLATE NOCASE, j.titulo COLLATE NOCASE, j.id",
         SortKey::Recent => "j.id DESC",

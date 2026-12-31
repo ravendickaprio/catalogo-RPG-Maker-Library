@@ -496,3 +496,8 @@ Haiku auditó el repositorio en solo lectura y después el backend (8 hallazgos)
 - No hay sesión reanudable en disco: si se cierra la app, las consultas se repiten.
 - La tabla no está virtualizada (va bien con cientos de filas).
 - Si Otomi cambia su plantilla, se avisa con «estructura no reconocida»; no hay datos silenciosamente vacíos.
+
+## Fase 15 — URLs con Unicode, identificadores multiplataforma y estado «Buggeado» (2026-12-30, ADR-028)
+- Rama `feature/import-url-ids-game-error-status` desde `main` (a2083c2). Auditoría con 2 agentes Haiku (flujo de importación y estados), implementación del estado con un agente Sonnet y de URLs/IDs por Opus.
+- Pruebas: `cargo test` (todas las suites, 0 fallos), clippy sin avisos, `vitest` 27 archivos / 170 pruebas, `tsc --noEmit` OK, `py_compile` de los dos editores legacy. Pruebas en vivo (`--ignored`) contra ryuugames.com: slug `idol☆…` pegado entre emojis y paréntesis → `RY-RJ171936` con portada; Okazu Maker → `RY-RJ01517134` (alternativos RJ01630900, RJ01730566); «My Beloved Wife…», antes sin código → `RY-v10210`.
+- No se usó la DB real para pruebas (solo consultas de lectura `mode=ro` para el inventario).
