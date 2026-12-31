@@ -411,10 +411,10 @@ export default function App() {
         </div>
         <label className="theme-select">
           <span className="sr-only">Tema</span>
-          <select aria-label="Tema" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+          <select aria-label="Tema" title="Tema" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
             {THEMES.map((t) => (
               <option key={t.value} value={t.value}>
-                Tema: {t.label}
+                {t.label}
               </option>
             ))}
           </select>
