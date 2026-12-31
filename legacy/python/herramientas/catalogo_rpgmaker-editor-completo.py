@@ -8,7 +8,7 @@ from PIL import Image, ImageTk
 # juegos.db sigue en la raíz del repositorio (tres niveles arriba)
 BASE=os.path.abspath(os.path.join(os.path.dirname(__file__),"..","..","..")); DB=os.path.join(BASE,"juegos.db")
 BACKUP=DB+".backup-before-description-edit"
-ESTADOS=["Sin empezar","Empezado","Terminado"]; IDIOMAS=["Español","Inglés","Japonés"]
+ESTADOS=["Sin empezar","Empezado","Buggeado","Terminado"]; IDIOMAS=["Español","Inglés","Japonés"]
 PAGINAS=["Elonichan","Estahi0","lewdzone","M0RETranslations","Otome","ryuugames","Shorts","Youtube"]
 TIPOS=["Visual Novel","RPG","Renpy","3d","Otro"]; PUNTOS=[f"{x/2:.1f}" for x in range(11)]
 TEMAS={

@@ -223,7 +223,10 @@ fn unknown_values_preserved_and_tipo_defaults_to_otro() {
     assert_eq!(u2.summary.tipo, "Otro");
     // vocabulary keeps legacy order first, then DB extras sorted
     let v = write::vocabulary(&c).unwrap();
-    assert_eq!(&v.estados[..3], ["Sin empezar", "Empezado", "Terminado"]);
+    assert_eq!(
+        &v.estados[..4],
+        ["Sin empezar", "Empezado", "Buggeado", "Terminado"]
+    );
     assert!(v.estados.contains(&"Raro estado".to_string()));
     assert_eq!(v.idiomas[..3], ["Español", "Inglés", "Japonés"]);
     assert!(v.idiomas.contains(&"Klingon".to_string()));
@@ -921,4 +924,43 @@ fn set_favorite_conflict_and_read_only() {
         .with_write(|c| write::set_favorite(c, 1, true, &opts("x")))
         .unwrap_err();
     assert_eq!(e.kind(), "ReadOnly");
+}
+
+#[test]
+fn buggeado_persists_and_is_in_vocabulary() {
+    let d = TempDir::new().unwrap();
+    let p = make_db(&d);
+    let id;
+    {
+        let c = rw(&p);
+        let v = write::vocabulary(&c).unwrap();
+        assert!(
+            v.estados.contains(&"Buggeado".to_string()),
+            "even if unused"
+        );
+        let mut i = input("Roto", "RT-1");
+        i.estado = "Buggeado".into();
+        let g = write::create_game(&c, &i, &WriteOptions::default()).unwrap();
+        id = g.summary.id;
+        assert_eq!(g.summary.estado, "Buggeado");
+        // existing game -> Buggeado -> Empezado
+        let cur = repo::get_game(&c, 1).unwrap();
+        let mut i1 = input("Zeta Quest", "RY-1000");
+        i1.estado = "Buggeado".into();
+        let u = write::update_game(&c, 1, &i1, &opts(&cur.revision)).unwrap();
+        assert_eq!(u.summary.estado, "Buggeado");
+        i1.estado = "Empezado".into();
+        let u2 = write::update_game(&c, 1, &i1, &opts(&u.revision)).unwrap();
+        assert_eq!(u2.summary.estado, "Empezado");
+        // back to Buggeado for the reopen check
+        i1.estado = "Buggeado".into();
+        write::update_game(&c, 1, &i1, &opts(&u2.revision)).unwrap();
+    }
+    let c = rw(&p); // reopened connection
+    assert_eq!(repo::get_game(&c, id).unwrap().summary.estado, "Buggeado");
+    assert_eq!(repo::get_game(&c, 1).unwrap().summary.estado, "Buggeado");
+    assert_eq!(
+        count(&c, "SELECT count(*) FROM juegos WHERE estado='Buggeado'"),
+        2
+    );
 }

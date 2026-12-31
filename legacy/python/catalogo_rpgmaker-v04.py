@@ -44,7 +44,7 @@ except ImportError:
 # ----------------------------------------------------------------------------
 # Configuración
 # ----------------------------------------------------------------------------
-ESTADOS = ["Sin empezar", "Empezado", "Terminado"]
+ESTADOS = ["Sin empezar", "Empezado", "Buggeado", "Terminado"]
 IDIOMAS = ["Español", "Inglés", "Japonés"]
 PAGINAS = ["Elonichan", "Estahi0", "lewdzone", "M0RETranslations",
            "Otome", "ryuugames", "Shorts", "Youtube"]

@@ -757,3 +757,43 @@ fn suggest_is_roughly_uniform() {
     assert!(!seen.contains_key("done"));
     assert!(seen.values().all(|&n| n > 250), "{seen:?}");
 }
+
+fn bugged_db(dir: &TempDir) -> Connection {
+    let rows = vec![
+        row("A Nuevo", "", "Sin empezar", "x"),
+        row("B Bug", "", "Buggeado", "x"),
+        row("C Hecho", "", "Terminado", "x"),
+        row("D Curso", "", "Empezado", "x"),
+        row("E Bug2", "", "Buggeado", "x"),
+    ];
+    db::open_read_only(&make_db(dir, "b.db", &rows, true)).unwrap()
+}
+
+#[test]
+fn suggest_never_buggeado() {
+    let dir = TempDir::new().unwrap();
+    let c = bugged_db(&dir);
+    for _ in 0..100 {
+        let s = repo::suggest(&c, &SuggestRequest::default()).unwrap();
+        let g = s.game.unwrap();
+        assert!(["A Nuevo", "D Curso"].contains(&g.summary.titulo.as_str()));
+        assert_eq!((s.eligible_count, s.total_count), (2, 5));
+    }
+}
+
+#[test]
+fn buggeado_filter_and_sort_between_empezado_and_terminado() {
+    let dir = TempDir::new().unwrap();
+    let c = bugged_db(&dir);
+    let mut r = req("");
+    r.estado = Some("Buggeado".into());
+    let p = repo::search(&c, &r, true).unwrap();
+    assert_eq!(titles(&p), vec!["B Bug", "E Bug2"]);
+    let mut r = req("");
+    r.sort = SortKey::Status;
+    let p = repo::search(&c, &r, true).unwrap();
+    assert_eq!(
+        titles(&p),
+        vec!["A Nuevo", "D Curso", "B Bug", "E Bug2", "C Hecho"]
+    );
+}

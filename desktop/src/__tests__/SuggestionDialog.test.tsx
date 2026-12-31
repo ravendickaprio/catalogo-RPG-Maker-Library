@@ -33,7 +33,7 @@ describe("SuggestionDialog", () => {
     ]);
     render(<SuggestionDialog onClose={vi.fn()} onShowInList={vi.fn()} />);
     expect(await screen.findByText("Juego Uno")).toBeTruthy();
-    expect(screen.getByText("Elegido entre 10 juegos no terminados de 20")).toBeTruthy();
+    expect(screen.getByText("Elegido entre 10 juegos pendientes (ni terminados ni buggeados) de 20")).toBeTruthy();
     expect(screen.getByText("La sugerencia no modifica tu biblioteca.")).toBeTruthy();
     expect(screen.getByRole("dialog").getAttribute("aria-modal")).toBe("true");
 
@@ -48,7 +48,7 @@ describe("SuggestionDialog", () => {
     setup([{ game: null, eligibleCount: 0, totalCount: 5 }]);
     render(<SuggestionDialog onClose={vi.fn()} onShowInList={vi.fn()} />);
     expect(
-      await screen.findByText("No hay juegos pendientes: todos los juegos están terminados o la biblioteca está vacía."),
+      await screen.findByText("No hay juegos pendientes: todos los juegos están terminados o buggeados o la biblioteca está vacía."),
     ).toBeTruthy();
   });
 
