@@ -289,3 +289,13 @@ Formato: contexto → decisión → consecuencias. Fecha de referencia: 2026-11-
 - Los 2 juegos actuales sin código no se reparan solos: la URL de origen no se guarda, así que una reparación automática tendría que buscar por título (dudosa, ADR-021). Se asignan a mano, o se reimportan por URL: el duplicado por título lo detecta.
 - Un RJ del contenido podría ser el de una obra relacionada. Se acepta porque el slug y el título se miran antes.
 - Las estadísticas del legacy v04 cuentan solo los tres estados anteriores.
+
+## ADR-029 — Ocho temas de color sobre las variables CSS existentes
+**Contexto (2026-12-31).** Se piden ocho temas oscuros (Blood Vein, Crimson Archive, Obsidian Gold, Blackened Brass, Amethyst Void, Esper Frost, Spira Sun, Chocobo Grove) sin cambiar la arquitectura: variables CSS por `data-theme`, lista `THEMES` y preferencia `rpglib.theme`.
+**Decisión.**
+- **Sin capa nueva ni renombrado.** Correspondencia con los tokens pedidos: background `--bg`, surface `--surface`, card `--surface-2`, border `--border`, accent `--accent`, text-primary `--text`, text-secondary `--muted`. Se añaden `--accent-hover-text`, `--danger-text`, `--danger` (ver abajo) y `--accent-hover`, que sustituye al `filter: brightness(1.1)` con el mismo color en los temas anteriores.
+- **Cada tema declara solo su paleta.** El foco, la selección y los halos se derivan del acento con `color-mix` en una regla común a los ocho. Esper Frost y Spira Sun tienen acentos claros y bajan la mezcla del hover, y Esper Frost también la de la selección (con la común, ese texto quedaba en 3,7–4,2:1). También fijan un secundario propio en el halo de las tarjetas: lavanda y turquesa.
+- **Paletas sin ajustes.** El texto sobre el acento es blanco en Blood Vein, Crimson Archive, Amethyst Void y Chocobo Grove, y oscuro en los demás. En hover es oscuro en los ocho (`--accent-hover-text`), porque el blanco no llega a 4,5:1 sobre ningún `Accent Hover`.
+- **Los estados no dependen de la paleta.** Oscuro y los ocho temas comparten una sola regla con los pares de estado, error y aviso. «Empezado» pasa de ámbar a azul y «Sin empezar» de Noche a gris, por pedido del usuario, en todos los temas: así un estado no cambia de significado al cambiar de tema.
+- **`--danger`** estaba sin definir (se usaba el valor de reserva `#d33`). Ahora es un token; los ocho temas usan `#ff8a80` porque `#d33` no llega a 4,5:1 sobre sus superficies.
+**Límites.** El selector es un `<select>` nativo, sin muestras de color. Los bordes de panel son decorativos (1,4–2,6:1), como en los temas anteriores.

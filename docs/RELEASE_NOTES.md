@@ -1,5 +1,11 @@
 # Notas de versión — RPG Maker Library (escritorio)
 
+## 0.15.0 — Ocho temas de color (2026-12-31, ADR-029)
+- **Temas nuevos:** Blood Vein, Crimson Archive, Obsidian Gold, Blackened Brass, Amethyst Void, Esper Frost, Spira Sun y Chocobo Grove, en el selector de la cabecera y en la paleta de comandos (`Ctrl+K`). Los temas anteriores siguen disponibles.
+- **Estados:** «Empezado» pasa de ámbar a azul en todos los temas, y «Sin empezar» es gris también en Noche. Los estados ya no comparten color con los avisos.
+- **Corrección:** la estrella de un juego favorito no se veía en la ficha (tenía el mismo color que su fondo).
+- **Corrección:** el campo «Descripción» del formulario usaba el gris del navegador en vez de los colores del tema.
+
 ## 0.14.0 — URLs con Unicode, identificadores multiplataforma y estado «Buggeado» (2026-12-30, ADR-028)
 - **Importar desde Ryuugames:** se puede pegar la URL con el texto que la rodea (emojis, paréntesis, comillas, Markdown, puntuación, caracteres invisibles). Ya funcionan los slugs con símbolos o japonés (`idol☆…`), que antes se rechazaban, y su portada.
 - **Más identificadores:** el primer RJ (aunque haya varios), otros códigos de DLsite (RE/VJ/BJ), el último enlace de VNDB (`RY-v11992`, `RY-r174492`), Steam y FANZA (`RY-d_…`). Los demás identificadores de la publicación también detectan duplicados. Sin ninguno, el juego se sigue agregando con el código pendiente.

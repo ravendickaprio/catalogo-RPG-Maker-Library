@@ -1,19 +1,19 @@
-# Manual de usuario — RPG Maker Library (versión de escritorio 0.14.0)
+# Manual de usuario — RPG Maker Library (versión de escritorio 0.15.0)
 
 RPG Maker Library es un catálogo local de juegos de RPG Maker. Funciona sin conexión, sin cuenta y sin telemetría, y usa **la misma base de datos SQLite (`juegos.db`) que los programas Python** del repositorio.
 
 ## 1. Instalación
 
 ### Windows
-1. Ejecute el instalador `RPG Maker Library_0.14.0_x64-setup.exe` (NSIS). Se instala **por usuario**, sin permisos de administrador. Al compilar en Windows también se genera un instalador `.msi`; el flujo de CI solo produce el de NSIS.
+1. Ejecute el instalador `RPG Maker Library_0.15.0_x64-setup.exe` (NSIS). Se instala **por usuario**, sin permisos de administrador. Al compilar en Windows también se genera un instalador `.msi`; el flujo de CI solo produce el de NSIS.
 2. Abra «RPG Maker Library» desde el menú Inicio.
 
 El instalador necesita WebView2, que ya viene con Windows 11 y con Windows 10 actualizado.
 
 ### Linux (Fedora / Nobara y derivados)
-- **`.rpm`:** `sudo dnf install ./rpg-library-0.14.0-1.x86_64.rpm`
-- **AppImage:** `chmod +x RPG-Maker-Library_0.14.0_amd64.AppImage && ./RPG-Maker-Library_0.14.0_amd64.AppImage`
-- **`.deb`** (Debian/Ubuntu): `sudo apt install ./rpg-library_0.14.0_amd64.deb`
+- **`.rpm`:** `sudo dnf install ./rpg-library-0.15.0-1.x86_64.rpm`
+- **AppImage:** `chmod +x RPG-Maker-Library_0.15.0_amd64.AppImage && ./RPG-Maker-Library_0.15.0_amd64.AppImage`
+- **`.deb`** (Debian/Ubuntu): `sudo apt install ./rpg-library_0.15.0_amd64.deb`
 
 Los nombres exactos de archivo dependen de la herramienta de empaquetado. Para compilar desde el código fuente, vea `docs/BUILD_LINUX.md`. Los paquetes de Linux no se han probado todavía en una máquina real (ver `docs/RELEASE_NOTES.md`).
 
@@ -33,7 +33,7 @@ Orden de resolución de la ruta: variable de entorno `RPGLIB_DB_PATH` → ruta g
 - **Orden:** nombre A–Z/Z–A, código, estado, idioma y más recientes.
 - **Vistas:** lista (Ctrl+1) y galería (Ctrl+2). Ambas están virtualizadas: solo se dibuja lo visible. Las consultas se han medido con 50 000 juegos sintéticos (`BENCHMARKS.md`); el desplazamiento de la galería con bibliotecas tan grandes no se ha medido. Las portadas se cargan solo para las tarjetas visibles.
 - **Juego sugerido del día:** el botón «Juego sugerido del día» elige al azar un juego **pendiente** (estado distinto de «Terminado» y de «Buggeado»). Solo lee: no cambia estado, puntuación ni ningún otro dato, y no guarda historial. Cada pulsación calcula una sugerencia nueva. «Ver en la lista» lo localiza en la biblioteca.
-- **Temas:** Sistema, Claro, Oscuro y Noche.
+- **Temas:** Sistema, Claro, Oscuro, Noche, Blood Vein, Crimson Archive, Obsidian Gold, Blackened Brass, Amethyst Void, Esper Frost, Spira Sun y Chocobo Grove. Los colores de los estados significan lo mismo en todos: Sin empezar gris, Empezado azul, Buggeado naranja y Terminado verde.
 
 ## 4. Editar juegos y portadas
 - Pulse un juego para abrir su ficha; **Editar** abre el formulario. **Ctrl+N** crea un juego nuevo.
