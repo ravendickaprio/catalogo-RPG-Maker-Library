@@ -40,20 +40,51 @@ fn bad(msg: impl Into<String>) -> AppError {
 }
 
 // ---------------------------------------------------------------- URL
+/// Caracteres de formato invisibles que aparecen al copiar texto; nunca forman parte de una URL.
+fn invisible(c: char) -> bool {
+    matches!(c, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// La URL dentro del texto pegado: sin caracteres invisibles ni lo que la rodea (texto, emojis,
+/// paréntesis, comillas, corchetes o Markdown `[x](url)`, puntuación o emojis finales). Prefiere la
+/// primera de ryuugames.com; sin ninguna `http(s)://` devuelve el texto limpio para que falle igual.
+pub fn url_pegada(raw: &str) -> String {
+    let limpio: String = raw.chars().filter(|&c| !invisible(c)).collect();
+    // un slug de Ryuugames nunca lleva estos signos, así que cortan la URL
+    let corte = |c: char| c.is_whitespace() || "<>\"'`()[]{}«»“”‘’「」|".contains(c);
+    let urls: Vec<String> = rx!(r"(?i)https?://")
+        .find_iter(&limpio)
+        .map(|m| {
+            let resto = &limpio[m.start()..];
+            let fin = resto[m.len()..].find(corte).map_or(resto.len(), |i| i + m.len());
+            rx!(r"[\p{Extended_Pictographic}\x{FE0F}\x{1F3FB}-\x{1F3FF}.,;:!?…]+$")
+                .replace(&resto[..fin], "")
+                .into_owned()
+        })
+        .collect();
+    urls.iter()
+        .find(|u| u.to_lowercase().contains("ryuugames.com"))
+        .or(urls.first())
+        .map_or_else(|| limpio.trim().to_string(), String::clone)
+}
+
 /// Slug de una publicación `http(s)://[www.]ryuugames.com/<slug>/`; rechaza cualquier otra cosa.
+/// Un slug con emojis o Unicode llega codificado (`%e2%99%a5`, como lo guarda WordPress) y se
+/// devuelve así; solo se aceptan octetos que decodifican a caracteres no ASCII (nunca `/`, `%`…).
 pub fn slug_de_url(raw: &str) -> Result<String, AppError> {
+    let raw = url_pegada(raw);
     // los navegadores tratan «\» como «/»: sería otro host del que se validó
     if raw.contains('\\') {
         return Err(bad("la URL no es válida"));
     }
-    let u = url::Url::parse(raw.trim()).map_err(|_| bad("la URL no es válida"))?;
+    let u = url::Url::parse(&raw).map_err(|_| bad("la URL no es válida"))?;
     let host = u.host_str().unwrap_or("");
     if !matches!(u.scheme(), "http" | "https")
         || !(host == "ryuugames.com" || host.ends_with(".ryuugames.com"))
     {
         return Err(bad("la URL debe ser http(s) de ryuugames.com"));
     }
-    // shortcut: un «%» en la ruta se rechaza en vez de decodificarlo; un slug real nunca lo lleva
     let partes: Vec<String> = u
         .path_segments()
         .map(|s| s.filter(|p| !p.is_empty()).map(str::to_lowercase).collect())
@@ -61,13 +92,43 @@ pub fn slug_de_url(raw: &str) -> Result<String, AppError> {
     match (partes.first(), partes.last()) {
         (Some(first), Some(last))
             if !NO_POST.contains(&first.as_str())
-                && rx!(r"^[a-z0-9-]+$").is_match(last)
-                && !partes.iter().any(|p| p.contains('%')) =>
+                && partes.iter().all(|p| segmento_ok(p)) =>
         {
             Ok(last.clone())
         }
         _ => Err(bad("la URL no es la de una publicación de Ryuugames")),
     }
+}
+
+/// `[a-z0-9-]` u octetos `%xx` que forman UTF-8 válido de caracteres no ASCII y visibles.
+fn segmento_ok(p: &str) -> bool {
+    decodificar(p).is_some_and(|s| {
+        s.chars().all(|c| {
+            c.is_ascii_lowercase()
+                || c.is_ascii_digit()
+                || c == '-'
+                || (!c.is_ascii() && !c.is_control() && !invisible(c))
+        })
+    })
+}
+
+/// Decodifica un segmento `[a-z0-9-]` / `%xx` (minúsculas); `None` si no lo es o no es UTF-8.
+fn decodificar(p: &str) -> Option<String> {
+    if !rx!(r"^(?:[a-z0-9-]|%[0-9a-f]{2})+$").is_match(p) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(p.len());
+    let mut it = p.bytes();
+    while let Some(b) = it.next() {
+        bytes.push(if b == b'%' {
+            // la expresión garantiza dos dígitos hexadecimales
+            let hex = [it.next()?, it.next()?];
+            u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?
+        } else {
+            b
+        });
+    }
+    String::from_utf8(bytes).ok()
 }
 
 // ---------------------------------------------------------------- HTML / texto
@@ -546,7 +607,8 @@ pub fn analyze(
     // la solicitud se arma con el slug validado: nunca se pide la URL del usuario
     let mut api = url::Url::parse(API).expect("constante válida");
     api.query_pairs_mut()
-        .append_pair("slug", &slug)
+        // decodificado: WordPress lo vuelve a codificar y devuelve el slug guardado (`%e2%98%86`)
+        .append_pair("slug", &decodificar(&slug).unwrap_or_else(|| slug.clone()))
         .append_pair("_embed", "wp:featuredmedia,wp:term")
         .append_pair(
             "_fields",
@@ -574,7 +636,7 @@ pub fn analyze(
         Err(e) => (vec![], Some(format!("No se pudieron leer los tags: {e}"))),
     };
     let mut a = Analysis {
-        url: raw_url.trim().to_string(),
+        url: url_pegada(raw_url),
         titulo,
         descripcion,
         // sin identificador el código queda vacío (el DEFAULT del esquema) hasta asignarlo a mano
@@ -810,11 +872,59 @@ mod tests {
             "https://www.ryuugames.com/tag/x/",
             "https://www.ryuugames.com/wp-json/x",
             "https://www.ryuugames.com/x%2Fy/",
-            "https://www.ryuugames.com/x y/",
+            "https://www.ryuugames.com/x%20y/",
+            "https://www.ryuugames.com/x%25y/",
+            "https://www.ryuugames.com/x%e2%98/", // UTF-8 cortado
+            "https://www.ryuugames.com/x%c2%85y/", // carácter de control
+            "https://www.ryuugames.com/x_y/",
+            "texto sin enlace",
+            "(https://www.ryuugames.com/)",
+            "🔥 https://evil.com/eng-x-rj01234567/ 🔥",
             "",
         ] {
             assert!(slug_de_url(malo).is_err(), "{malo}");
         }
+    }
+
+    #[test]
+    fn slugs_unicode_y_texto_pegado() {
+        // slugs reales de la API (2026-12-30): emojis/símbolos codificados como los guarda WordPress
+        let real = "idol%e2%98%86gyaku-rape-tenshi-tachi-no-omocha-ni-natta-ore-rj171936";
+        for bueno in [
+            format!("https://www.ryuugames.com/{real}/"),
+            format!("https://www.ryuugames.com/{}/", real.to_uppercase()),
+            "https://www.ryuugames.com/idol☆gyaku-rape-tenshi-tachi-no-omocha-ni-natta-ore-rj171936/".into(),
+        ] {
+            assert_eq!(slug_de_url(&bueno).unwrap(), real, "{bueno}");
+        }
+        let u = "https://www.ryuugames.com/eng-x-rj01234567/";
+        for pegado in [
+            format!("({u})"),
+            format!("\"{u}\""),
+            format!("«{u}»"),
+            format!("[{u}]"),
+            format!("[enlace]({u})"),
+            format!("[{u}]({u})"),
+            format!("<{u}>"),
+            format!("{u}."),
+            format!("{u}),"),
+            format!("Descarga 👉{u}🔥🔥"),
+            format!("🎮 Juego: {u} ✨"),
+            format!("\u{FEFF}\u{200B}{u}\u{200B}\n"),
+            format!("ht\u{200B}tps://www.ryuugames.com/eng-x-\u{200D}rj01234567/"),
+            format!("VNDB: https://vndb.org/v1 – {u}"),
+            "  https://www.ryuugames.com/eng-x-rj01234567  ".into(),
+        ] {
+            assert_eq!(slug_de_url(&pegado).unwrap(), "eng-x-rj01234567", "{pegado:?}");
+        }
+        assert_eq!(url_pegada(&format!("Mira: ({u}) 💕")), u);
+        // un espacio termina la URL: lo que sigue es texto (la API confirma después el slug)
+        assert_eq!(url_pegada("https://www.ryuugames.com/x y/"), "https://www.ryuugames.com/x");
+        // un emoji dentro del slug es parte de la URL, no texto que la rodea
+        assert_eq!(
+            slug_de_url("https://www.ryuugames.com/a-💕-b/").unwrap(),
+            "a-%f0%9f%92%95-b"
+        );
     }
 
     #[test]

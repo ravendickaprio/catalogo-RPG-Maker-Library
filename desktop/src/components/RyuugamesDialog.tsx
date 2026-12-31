@@ -144,7 +144,9 @@ export default function RyuugamesDialog({ readOnly, idiomas, tipos, onClose, onA
           <div className="dialog-actions">
             <input
               id={`${uid}-u`}
-              type="url"
+              type="text"
+              inputMode="url"
+              spellCheck={false}
               style={{ flex: 1 }}
               placeholder="https://www.ryuugames.com/…"
               value={url}
