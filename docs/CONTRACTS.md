@@ -76,10 +76,10 @@ interface AppError { kind: "NotFound" | "InvalidInput" | "Database" | "Config"; 
 ## Reglas de backend
 - Nunca seleccionar `imagen` excepto en `get_cover`. `hasCover = coalesce(length(imagen),0) > 0`.
 - Sin N+1: las tags del detalle se obtienen en una sola consulta. Los listados no incluyen tags.
-- Orden: `title_asc` = `titulo COLLATE NOCASE, id`; `title_desc` = `titulo COLLATE NOCASE DESC, id ASC` (igual que el sort estable invertido del legacy, Fase 2); `code` = sin código al final, luego `codigo COLLATE NOCASE, titulo`; `status` = `CASE estado WHEN 'Sin empezar' THEN 0 WHEN 'Empezado' THEN 1 WHEN 'Terminado' THEN 2 ELSE 3 END, titulo`; `language` = `idioma COLLATE NOCASE, titulo`; `recent` = `id DESC`.
+- Orden: `title_asc` = `titulo COLLATE NOCASE, id`; `title_desc` = `titulo COLLATE NOCASE DESC, id ASC` (igual que el sort estable invertido del legacy, Fase 2); `code` = sin código al final, luego `codigo COLLATE NOCASE, titulo`; `status` = `CASE estado WHEN 'Sin empezar' THEN 0 WHEN 'Empezado' THEN 1 WHEN 'Buggeado' THEN 2 WHEN 'Terminado' THEN 3 ELSE 4 END, titulo`; `language` = `idioma COLLATE NOCASE, titulo`; `recent` = `id DESC`.
 - Filtro tag [Fase 2]: `j.id IN (SELECT jt.juego_id FROM juego_tags jt JOIN tags t ON t.id = jt.tag_id WHERE t.nombre = ? COLLATE NOCASE)`.
 - Validación: tag ≤ 100 caracteres; query ≤ 200 caracteres, limit 1..=200, offset ≥ 0, id > 0. Si falla → `InvalidInput`.
-- Elegibilidad de la sugerencia: `lower(trim(coalesce(estado,''))) <> 'terminado'`. Con `excludeId` y más de un candidato, se excluye ese id.
+- Elegibilidad de la sugerencia: `lower(trim(coalesce(estado,''))) NOT IN ('terminado','buggeado')` (ADR-028). Con `excludeId` y más de un candidato, se excluye ese id.
 
 ## `check_data_version` [Fase 3, ADR-010]
 Lee `PRAGMA data_version` en la conexión de la app (solo lectura, sin escribir) y lo compara con el último valor visto (guardado en `Ready`, inicializado al abrir la base). `changed = true` cuando otra conexión (p. ej. la app Python) hizo commit desde la última comprobación; en ese caso se invalida la caché de `LibraryInfo`, de modo que el siguiente `get_library_info` devuelve datos nuevos. Cada llamada actualiza el valor visto: dos llamadas seguidas sin escrituras externas devuelven `changed = false`. El frontend la invoca al recuperar el foco y cada 30 s mientras la ventana es visible.
