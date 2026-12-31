@@ -57,7 +57,9 @@ pub fn url_pegada(raw: &str) -> String {
         .find_iter(&limpio)
         .map(|m| {
             let resto = &limpio[m.start()..];
-            let fin = resto[m.len()..].find(corte).map_or(resto.len(), |i| i + m.len());
+            let fin = resto[m.len()..]
+                .find(corte)
+                .map_or(resto.len(), |i| i + m.len());
             rx!(r"[\p{Extended_Pictographic}\x{FE0F}\x{1F3FB}-\x{1F3FF}.,;:!?…]+$")
                 .replace(&resto[..fin], "")
                 .into_owned()
@@ -91,8 +93,7 @@ pub fn slug_de_url(raw: &str) -> Result<String, AppError> {
         .unwrap_or_default();
     match (partes.first(), partes.last()) {
         (Some(first), Some(last))
-            if !NO_POST.contains(&first.as_str())
-                && partes.iter().all(|p| segmento_ok(p)) =>
+            if !NO_POST.contains(&first.as_str()) && partes.iter().all(|p| segmento_ok(p)) =>
         {
             Ok(last.clone())
         }
@@ -263,6 +264,12 @@ pub fn extraer_descripcion(html: &str) -> String {
 }
 
 /// Portada destacada (https); si no hay, la primera imagen `wp-image-N` del contenido.
+/// WordPress puede devolver la ruta con Unicode sin codificar (`…☆….jpg`) y el cliente HTTP la
+/// rechaza: el crate `url` la codifica en porcentaje sin tocar lo ya codificado.
+fn codificada(u: &str) -> String {
+    url::Url::parse(u).map_or_else(|_| u.to_string(), String::from)
+}
+
 fn url_imagen(post: &Value) -> String {
     if let Some(ms) = post["_embedded"]["wp:featuredmedia"].as_array() {
         for m in ms {
@@ -270,7 +277,7 @@ fn url_imagen(post: &Value) -> String {
                 .as_str()
                 .filter(|u| u.starts_with("https://"))
             {
-                return u.to_string();
+                return codificada(u);
             }
         }
     }
@@ -278,7 +285,7 @@ fn url_imagen(post: &Value) -> String {
     for tag in rx!(r"(?i)<img\b[^>]*>").find_iter(html) {
         if rx!(r"\bwp-image-\d+").is_match(tag.as_str()) {
             if let Some(c) = rx!(r#"\bsrc=["'](https://[^"']+)["']"#).captures(tag.as_str()) {
-                return unescape(&c[1]);
+                return codificada(&unescape(&c[1]));
             }
         }
     }
@@ -350,40 +357,49 @@ pub fn clasificar_tags(
 }
 
 // ---------------------------------------------------------------- identificador
-/// (identificador, fuente): RJ del slug/título; solo si no hay, el id de Steam enlazado.
-/// `None` si no hay ninguno: el juego se importa con el código pendiente (asignación manual).
-pub fn identificar_juego(post: &Value) -> Result<Option<(String, &'static str)>, AppError> {
-    // el contenido no cuenta para el RJ: es «dudosa» según las reglas del módulo
-    let textos = [
+/// Identificadores de la publicación por prioridad (ADR-028); el primero da el código `RY-<id>`:
+/// 1. `RJ` + 6/8 dígitos (DLsite): el primero que aparece en slug, título y contenido.
+/// 2. `RE`/`VJ`/`BJ` + 6/8 dígitos (otras secciones de DLsite): el primero, igual que el RJ.
+/// 3. VNDB `vndb.org/v<n>` o `/r<n>` enlazado: el último (`v`/`r` en minúscula, como VNDB).
+/// 4. Steam `store.steampowered.com/app/<id>`: un único id; varios distintos son un error.
+/// 5. FANZA `d_<n>`: en el slug/título o en un enlace `dmm.co.jp/…cid=d_<n>`.
+///
+/// Los demás se devuelven para detectar duplicados guardados con otra plataforma. Vacío si no hay
+/// ninguno: el juego se importa con el código pendiente; nunca se inventa uno.
+pub fn identificar_juego(post: &Value) -> Result<Vec<(String, &'static str)>, AppError> {
+    let contenido = post["content"]["rendered"].as_str().unwrap_or("");
+    let cabecera = [
         post["slug"].as_str().unwrap_or("").to_string(),
         unescape(post["title"]["rendered"].as_str().unwrap_or("")),
     ];
-    // sin lookaround (el crate regex no lo tiene): el RJ no puede ir pegado a otra letra o dígito
-    let mut rj: Vec<String> = textos
+    // sin lookaround (el crate regex no lo tiene): el código no puede ir pegado a otra letra o dígito
+    let pegado = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    let dlsite: Vec<String> = cabecera
         .iter()
+        .map(String::as_str)
+        .chain([contenido])
         .flat_map(|t| {
-            rx!(r"(?i)rj(?:\d{8}|\d{6})")
+            rx!(r"(?i)(?:rj|re|vj|bj)(?:\d{8}|\d{6})")
                 .find_iter(t)
                 .filter(|m| {
-                    let pegado = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
                     !pegado(t[..m.start()].chars().next_back())
                         && !pegado(t[m.end()..].chars().next())
                 })
                 .map(|m| m.as_str().to_uppercase())
         })
         .collect();
-    rj.sort();
-    rj.dedup();
-    if rj.len() > 1 {
-        return Err(bad(format!(
-            "varios códigos RJ ({}): revisa la publicación",
-            rj.join(", ")
-        )));
-    }
-    if let Some(c) = rj.pop() {
-        return Ok(Some((c, "RJ")));
-    }
-    let contenido = post["content"]["rendered"].as_str().unwrap_or("");
+    let mut ids: Vec<(String, &'static str)> = vec![];
+    let (rj, otros): (Vec<String>, Vec<String>) =
+        dlsite.into_iter().partition(|c| c.starts_with("RJ"));
+    ids.extend(rj.into_iter().map(|c| (c, "RJ")));
+    ids.extend(otros.into_iter().map(|c| (c, "DLsite")));
+    let mut vndb: Vec<(String, &'static str)> =
+        rx!(r"(?i)https?://(?:www\.)?vndb\.org/([vr])(\d{1,7})(?:[^0-9a-z]|$)")
+            .captures_iter(contenido)
+            .map(|c| (format!("{}{}", c[1].to_lowercase(), &c[2]), "VNDB"))
+            .collect();
+    vndb.reverse(); // el último enlazado tiene prioridad
+    ids.extend(vndb);
     // solo enlaces a la tienda: las imágenes de steamstatic también llevan /apps/<id>/
     let mut steam: Vec<String> = rx!(r"https?://store\.steampowered\.com/app/(\d{1,10})(?:\D|$)")
         .captures_iter(contenido)
@@ -391,16 +407,24 @@ pub fn identificar_juego(post: &Value) -> Result<Option<(String, &'static str)>,
         .collect();
     steam.sort();
     steam.dedup();
-    if steam.len() > 1 {
+    if steam.len() > 1 && ids.is_empty() {
         return Err(bad(format!(
             "varios enlaces de Steam ({}): revisa la publicación",
             steam.join(", ")
         )));
     }
-    if let Some(id) = steam.pop() {
-        return Ok(Some((id, "Steam")));
-    }
-    Ok(None)
+    ids.extend(steam.into_iter().map(|c| (c, "Steam")));
+    let fanza = cabecera
+        .iter()
+        .flat_map(|t| rx!(r"(?i)(?:^|[^a-z0-9_])(d_\d{3,10})(?:[^0-9]|$)").captures_iter(t))
+        .chain(
+            rx!(r"(?i)dmm\.co\.jp/[^\s<>]*?cid=(d_\d{3,10})(?:[^0-9]|$)").captures_iter(contenido),
+        )
+        .map(|c| (c[1].to_lowercase(), "FANZA"));
+    ids.extend(fanza);
+    let mut vistos = std::collections::HashSet::new();
+    ids.retain(|(id, _)| vistos.insert(id.to_lowercase()));
+    Ok(ids)
 }
 
 // ---------------------------------------------------------------- idioma y tipo
@@ -525,6 +549,8 @@ pub struct Analysis {
     pub descripcion: String,
     pub id_juego: String,
     pub fuente: &'static str,
+    /// Los otros identificadores reconocidos: solo cuentan para los duplicados por código.
+    pub alternativos: Vec<String>,
     pub codigo: String,
     pub cover: Option<Vec<u8>>,
     pub aviso_imagen: Option<String>,
@@ -628,8 +654,11 @@ pub fn analyze(
     if descripcion.is_empty() {
         return Err(bad("sin bloque DESCRIPTION"));
     }
-    let (id_juego, fuente) = identificar_juego(post)?.unwrap_or_default();
-    let (por_codigo, por_titulo, parecidos) = dups(&id_juego, &titulo)?;
+    let mut ids = identificar_juego(post)?.into_iter();
+    let (id_juego, fuente) = ids.next().unwrap_or_default();
+    let alternativos: Vec<String> = ids.map(|(id, _)| id).collect();
+    let (mut por_codigo, por_titulo, parecidos) = dups(&id_juego, &titulo)?;
+    sumar_alternativos(&mut por_codigo, &alternativos, &dups)?;
     // un fallo al leer los tags no bloquea una importación válida
     let (tags, aviso_tags) = match extraer_tags(post) {
         Ok(t) => (t, None),
@@ -647,6 +676,7 @@ pub fn analyze(
         },
         id_juego,
         fuente,
+        alternativos,
         cover: None,
         aviso_imagen: None,
         por_codigo,
@@ -686,6 +716,24 @@ pub fn analyze(
         }
     }
     Ok(a)
+}
+
+/// Añade a `por_codigo` los juegos guardados con otro identificador de la misma publicación
+/// (p. ej. `RY-<steam>` de una importación antigua cuando ahora gana el de VNDB).
+fn sumar_alternativos(
+    por_codigo: &mut Vec<DupRow>,
+    alternativos: &[String],
+    dups: impl Fn(&str, &str) -> Result<Dups, AppError>,
+) -> Result<(), AppError> {
+    for alt in alternativos {
+        // título vacío: solo la búsqueda por código, sin recorrer los títulos
+        for d in dups(alt, "")?.0 {
+            if !por_codigo.iter().any(|c| c.id == d.id) {
+                por_codigo.push(d);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// GET con límites; 403/429/503 y los desafíos anti-bot se informan sin reintentar ni eludir.
@@ -749,14 +797,18 @@ pub fn insert(
     let tipo = write::check_text("El tipo", tipo, true, 1, 50)?;
     let titulo = write::check_text("El título", &a.titulo, true, 1, 300)?;
     let descripcion = write::check_text("La descripción", &a.descripcion, true, 1, 20_000)?;
-    let codigo_ok =
-        a.codigo.is_empty() || rx!(r"^RY-(RJ\d{6}|RJ\d{8}|\d{1,10})$").is_match(&a.codigo);
+    let codigo_ok = a.codigo.is_empty()
+        || rx!(r"^RY-((?:RJ|RE|VJ|BJ)(?:\d{6}|\d{8})|[vr]\d{1,7}|d_\d{3,10}|\d{1,10})$")
+            .is_match(&a.codigo);
     if !codigo_ok || a.codigo.is_empty() != a.id_juego.is_empty() || a.duplicado() {
         return Err(bad("datos incompletos o duplicado"));
     }
     write::in_tx(conn, || {
         // la app o el editor pudieron agregarlo desde el análisis
-        let (por_codigo, por_titulo, parecidos) = find_dups(conn, &a.id_juego, &titulo)?;
+        let (mut por_codigo, por_titulo, parecidos) = find_dups(conn, &a.id_juego, &titulo)?;
+        sumar_alternativos(&mut por_codigo, &a.alternativos, |id, t| {
+            find_dups(conn, id, t)
+        })?;
         // sin código, el título idéntico cuenta como el mismo juego
         let mismo = if a.codigo.is_empty() {
             &por_titulo
@@ -911,15 +963,29 @@ mod tests {
             format!("Descarga 👉{u}🔥🔥"),
             format!("🎮 Juego: {u} ✨"),
             format!("\u{FEFF}\u{200B}{u}\u{200B}\n"),
-            format!("ht\u{200B}tps://www.ryuugames.com/eng-x-\u{200D}rj01234567/"),
+            "ht\u{200B}tps://www.ryuugames.com/eng-x-\u{200D}rj01234567/".into(),
             format!("VNDB: https://vndb.org/v1 – {u}"),
             "  https://www.ryuugames.com/eng-x-rj01234567  ".into(),
         ] {
-            assert_eq!(slug_de_url(&pegado).unwrap(), "eng-x-rj01234567", "{pegado:?}");
+            assert_eq!(
+                slug_de_url(&pegado).unwrap(),
+                "eng-x-rj01234567",
+                "{pegado:?}"
+            );
         }
         assert_eq!(url_pegada(&format!("Mira: ({u}) 💕")), u);
+        // portada con Unicode sin codificar (real): se codifica; lo ya codificado no cambia
+        assert_eq!(
+            codificada("https://www.ryuugames.com/wp-content/uploads/idol☆gyaku.jpg"),
+            "https://www.ryuugames.com/wp-content/uploads/idol%E2%98%86gyaku.jpg"
+        );
+        let hecha = "https://www.ryuugames.com/wp-content/uploads/idol%E2%98%86g.jpg";
+        assert_eq!(codificada(hecha), hecha);
         // un espacio termina la URL: lo que sigue es texto (la API confirma después el slug)
-        assert_eq!(url_pegada("https://www.ryuugames.com/x y/"), "https://www.ryuugames.com/x");
+        assert_eq!(
+            url_pegada("https://www.ryuugames.com/x y/"),
+            "https://www.ryuugames.com/x"
+        );
         // un emoji dentro del slug es parte de la URL, no texto que la rodea
         assert_eq!(
             slug_de_url("https://www.ryuugames.com/a-💕-b/").unwrap(),
@@ -973,42 +1039,190 @@ mod tests {
                 None,
             )
         };
+        let primero = |post: &Value| identificar_juego(post).unwrap().first().cloned();
         assert_eq!(
-            identificar_juego(&p("a-rj01234567", "")).unwrap().unwrap(),
-            ("RJ01234567".into(), "RJ")
+            primero(&p("a-rj01234567", "")),
+            Some(("RJ01234567".into(), "RJ"))
         );
         assert_eq!(
-            identificar_juego(&p("a-rj395613", "")).unwrap().unwrap(),
-            ("RJ395613".into(), "RJ")
+            primero(&p("a-rj395613", "")),
+            Some(("RJ395613".into(), "RJ"))
         );
         assert_eq!(
-            identificar_juego(&p("eng-kameko", &format!("{estatica}{tienda}{tienda}")))
-                .unwrap()
-                .unwrap(),
-            ("4135050".into(), "Steam")
+            primero(&p("eng-kameko", &format!("{estatica}{tienda}{tienda}"))),
+            Some(("4135050".into(), "Steam"))
         );
-        // el RJ tiene prioridad sobre Steam
+        // el RJ tiene prioridad sobre Steam, que queda como alternativo para los duplicados
         assert_eq!(
-            identificar_juego(&p("a-rj01234567", tienda))
-                .unwrap()
-                .unwrap()
-                .1,
-            "RJ"
+            identificar_juego(&p("a-rj01234567", tienda)).unwrap(),
+            [("RJ01234567".into(), "RJ"), ("4135050".into(), "Steam")]
         );
         let dos = format!("{tienda}<a href=\"http://store.steampowered.com/app/99/\">x</a>");
         assert!(identificar_juego(&p("eng-kameko", &dos))
             .unwrap_err()
             .to_string()
             .contains("varios enlaces de Steam"));
+        // con un identificador de más prioridad, varios Steam ya no bloquean
+        assert_eq!(primero(&p("a-rj01234567", &dos)).unwrap().0, "RJ01234567");
         let largo = "<a href=\"https://store.steampowered.com/app/12345678901/\">x</a>";
-        assert_eq!(identificar_juego(&p("eng-kameko", largo)).unwrap(), None); // 11 dígitos: no es un id
-        assert_eq!(identificar_juego(&p("eng-kameko", estatica)).unwrap(), None);
-        let dos_rj = post("a-rj01234567", "A (RJ01234568)", "d", "", None);
-        assert!(identificar_juego(&dos_rj).is_err());
-        assert_eq!(
-            identificar_juego(&post("a-rj123", "A (RJ123)", "d", "", None)).unwrap(),
-            None
+        assert!(identificar_juego(&p("eng-kameko", largo))
+            .unwrap()
+            .is_empty()); // 11 dígitos: no es un id
+        assert!(identificar_juego(&p("eng-kameko", estatica))
+            .unwrap()
+            .is_empty());
+        // sin ninguna URL ni código: vacío (código pendiente), nunca inventado
+        assert!(identificar_juego(&post("eng-x", "X", "d", "", None))
+            .unwrap()
+            .is_empty());
+        assert!(
+            identificar_juego(&post("a-rj123", "A (RJ123)", "d", "", None))
+                .unwrap()
+                .is_empty()
         );
+    }
+
+    #[test]
+    fn identificador_prioridades() {
+        let ids = |slug: &str, titulo: &str, extra: &str| {
+            identificar_juego(&post(slug, titulo, "d", extra, None)).unwrap()
+        };
+        let codigo = |slug: &str, titulo: &str, extra: &str| {
+            ids(slug, titulo, extra)
+                .first()
+                .map(|(id, _)| format!("RY-{id}"))
+        };
+        let vndb = |v: &str| format!("<a href=\"https://vndb.org/{v}\">https://vndb.org/{v}</a>");
+        // VNDB: /v y /r; con varios, el último
+        assert_eq!(codigo("eng-x", "X", &vndb("v11992")).unwrap(), "RY-v11992");
+        let dos = format!("<p>VNDB: {} – {}</p>", vndb("v7001"), vndb("r174492"));
+        assert_eq!(codigo("eng-x", "X", &dos).unwrap(), "RY-r174492");
+        assert_eq!(
+            codigo(
+                "eng-x",
+                "X",
+                "<p>VNDB: https://vndb.org/v7001 – https://vndb.org/r174492</p>"
+            )
+            .unwrap(),
+            "RY-r174492"
+        );
+        assert_eq!(
+            codigo("eng-x", "X", "https://VNDB.org/V55/chars").unwrap(),
+            "RY-v55"
+        );
+        // varios RJ en el mismo registro: siempre el primero, sin error ni concatenar
+        let tres = "<p>RJ01517134/RJ01630900/RJ01730566</p>";
+        assert_eq!(codigo("eng-x", "X", tres).unwrap(), "RY-RJ01517134");
+        assert_eq!(
+            codigo(
+                "eng-3d-custom-okazu-maker-rj01517134",
+                "[ENG] 3D Custom Okazu Maker",
+                tres
+            )
+            .unwrap(),
+            "RY-RJ01517134"
+        );
+        assert_eq!(
+            codigo("a-rj01234567", "A (RJ01234568)", "").unwrap(),
+            "RY-RJ01234567" // el slug va antes que el título
+        );
+        // RJ > DLsite > VNDB > Steam > FANZA; todos quedan como alternativos
+        let todo = format!(
+            "{} <a href=\"https://store.steampowered.com/app/4135050/\">S</a> \
+             <a href=\"https://www.dlsite.com/pro/work/=/product_id/VJ01001234.html\">D</a> \
+             <a href=\"https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_642996/\">F</a> RJ01000001",
+            vndb("v11992")
+        );
+        assert_eq!(
+            ids("eng-x", "X", &todo),
+            [
+                ("RJ01000001".into(), "RJ"),
+                ("VJ01001234".into(), "DLsite"),
+                ("v11992".into(), "VNDB"),
+                ("4135050".into(), "Steam"),
+                ("d_642996".into(), "FANZA")
+            ]
+        );
+        assert_eq!(
+            codigo("eng-x", "X", &todo.replace("RJ01000001", "")).unwrap(),
+            "RY-VJ01001234"
+        );
+        // FANZA en el slug real (2026-12-30) o en un enlace cid=
+        assert_eq!(
+            codigo(
+                "haramase-sexkyaba-seikatsu-simulator-%e3%80%9cshakkin%e3%80%9c-d_849870",
+                "X",
+                ""
+            )
+            .unwrap(),
+            "RY-d_849870"
+        );
+        // números y letras que no son identificadores
+        for ruido in [
+            "<p>Version 1.20231215, 1080p, 01517134 bytes, ID 4135050</p>",
+            "<img src=\"https://img.example/wp-content/uploads/2024/05/v11992.jpg\">",
+            "<p>XRJ01234567 RJ012345678 BRJ01234567 rj0123</p>",
+            "<p>vndb.org/v11992 (sin esquema), https://notvndb.org/v1, https://vndb.org/c123</p>",
+            "<p>cid=d_642996 fuera de dmm, idd_642996, d_12</p>",
+            "<a href=\"https://store.steampowered.com/sub/12345/\">bundle</a>",
+        ] {
+            assert!(ids("eng-x", "X", ruido).is_empty(), "{ruido}");
+        }
+        // el mismo id repetido o con otra grafía cuenta una vez
+        assert_eq!(ids("a-rj01000001", "A RJ01000001", "rj01000001").len(), 1);
+    }
+
+    #[test]
+    fn duplicados_entre_plataformas() {
+        // juegos ya guardados: uno por Steam (importación antigua) y uno VNDB en mayúscula (legacy)
+        let c = db("INSERT INTO juegos(titulo,codigo) VALUES ('Viejo','RY-4135050'), ('Legacy','RY-V11992')");
+        let steam = "<a href=\"https://store.steampowered.com/app/4135050/\">S</a>";
+        let vndb = "<a href=\"https://vndb.org/v11992\">V</a>";
+        let a = analizar_con(
+            &c,
+            &post("eng-nuevo", "Nuevo", "d", &format!("{vndb}{steam}"), None),
+        );
+        assert_eq!(a.codigo, "RY-v11992");
+        assert_eq!(a.alternativos, ["4135050"]);
+        assert_eq!(
+            a.por_codigo.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [2, 1]
+        );
+        assert!(insert(&c, &a, true, "Inglés", "RPG").is_err());
+        // solo el alternativo coincide: también es el mismo juego
+        let a = analizar_con(&c, &post("eng-otro-rj01000001", "Otro", "d", steam, None));
+        assert_eq!(
+            (a.codigo.as_str(), a.por_codigo.len()),
+            ("RY-RJ01000001", 1)
+        );
+        assert!(insert(&c, &a, true, "Inglés", "RPG").is_err());
+        assert_eq!(contar(&c).0, 2);
+        // sin coincidencias se agrega con el código de más prioridad
+        let a = analizar_con(
+            &c,
+            &post("eng-nuevo", "Nuevo", "d", "https://vndb.org/r174492", None),
+        );
+        assert_eq!(
+            insert(&c, &a, false, "Inglés", "RPG")
+                .unwrap()
+                .summary
+                .codigo,
+            "RY-r174492"
+        );
+        // y una segunda publicación que produce el mismo código ya no entra
+        let b = analizar_con(
+            &c,
+            &post(
+                "eng-nuevo-2",
+                "Nuevo 2",
+                "d",
+                "https://vndb.org/r174492",
+                None,
+            ),
+        );
+        assert_eq!(b.por_codigo.len(), 1);
+        assert!(insert(&c, &b, true, "Inglés", "RPG").is_err());
+        assert_eq!(contar(&c).0, 3);
     }
 
     #[test]
@@ -1509,6 +1723,28 @@ mod tests {
     /// Con red real: `cargo test en_vivo -- --ignored --nocapture`.
     #[test]
     #[ignore]
+    fn en_vivo_unicode_y_varios_rj() {
+        let c = db("");
+        let ver = |url: &str| {
+            let a = analyze(url, http_get, |id: &str, t: &str| find_dups(&c, id, t)).unwrap();
+            println!(
+                "{} | {} | {} | {:?}",
+                a.titulo, a.codigo, a.fuente, a.alternativos
+            );
+            a.codigo
+        };
+        assert_eq!(
+            ver("👉 (https://www.ryuugames.com/idol☆gyaku-rape-tenshi-tachi-no-omocha-ni-natta-ore-rj171936/) 🔥"),
+            "RY-RJ171936"
+        );
+        assert_eq!(
+            ver("https://www.ryuugames.com/eng-3d-custom-okazu-maker-rj01517134/"),
+            "RY-RJ01517134"
+        );
+    }
+
+    #[test]
+    #[ignore]
     fn en_vivo() {
         let c = db("");
         let a = analyze(
@@ -1561,7 +1797,8 @@ mod tests {
             "{} | {:?} | {:?} {:?}",
             a.titulo, a.tags, pv.idioma_inferido, pv.tipo_inferido
         );
-        assert_eq!(a.codigo, "");
+        // antes sin código: la publicación enlaza su ficha de VNDB (comprobado el 2026-12-30)
+        assert_eq!((a.codigo.as_str(), a.fuente), ("RY-v10210", "VNDB"));
         assert_eq!(pv.idioma_inferido, Some("Inglés"));
         assert_eq!(pv.tipo_inferido, Some("Visual Novel"));
         assert_eq!(a.aviso_imagen.as_deref(), Some(AVISO_AVIF));
